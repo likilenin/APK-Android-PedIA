@@ -502,7 +502,8 @@ fun AsistenteProducto(
                         TipoPaso.RESUMEN -> item(key = "resumen", span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilaResumen(producto.nombre, euros(producto.precio))
-                                grupos.forEach { g ->
+                                @Composable
+                                fun filaGrupo(g: GrupoProducto) {
                                     val e = elegidasDe(g)
                                     val i = pasos.indexOfFirst { it.clave == pantallaDe(g) }
                                     FilaResumen(
@@ -527,24 +528,48 @@ fun AsistenteProducto(
                                         }
                                     }
                                 }
-                                val quitadosOpciones = sinDeOpcionesElegidas()
-                                if (quitadosOpciones.isNotEmpty()) FilaResumen("Quitado del menú", quitadosOpciones.joinToString(", "))
                                 val sin = sinTextos.filter { it in modsMarcadas }
                                 val extrasIng = extrasElegidos.filter { it.texto in enFilas }.map { textoExtra(it.texto, veces[it.texto] ?: 1) }
-                                val iIng = pasos.indexOfFirst { it.tipo == TipoPaso.INGREDIENTES }
-                                if (sin.isNotEmpty() || extrasIng.isNotEmpty()) {
-                                    FilaResumen(tituloIngredientes, (sin + extrasIng).joinToString(" · "), alCambiar = if (iIng >= 0) ({ irA(iIng, cambiar = true) }) else null)
-                                }
                                 val extrasFuera = extrasElegidos.filter { it.texto !in enFilas }.map { textoExtra(it.texto, veces[it.texto] ?: 1) }
-                                val iExt = pasos.indexOfFirst { it.tipo == TipoPaso.EXTRAS }
-                                if (extrasFuera.isNotEmpty()) {
-                                    FilaResumen(tituloExtras, extrasFuera.joinToString(" · "), alCambiar = if (iExt >= 0) ({ irA(iExt, cambiar = true) }) else null)
-                                }
                                 val marcadas = modificaciones.filter { it in modsMarcadas } + escritas
                                 val iOpc = pasos.indexOfFirst { it.tipo == TipoPaso.OPCIONES }
-                                if (marcadas.isNotEmpty()) {
-                                    FilaResumen(propios.opciones?.takeIf { it.isNotBlank() } ?: "Opciones", marcadas.joinToString(" · "), alCambiar = if (iOpc >= 0) ({ irA(iOpc, cambiar = true) }) else null)
+                                // Una línea por cada paso, en el mismo orden que los pasos, todas con «Cambiar» (también los pasos fijos
+                                // aunque no se haya tocado nada: así se puede quitar un ingrediente o añadir un extra desde aquí).
+                                val mostrados = mutableSetOf<Long>()
+                                pasos.forEachIndexed { i, p ->
+                                    when (p.tipo) {
+                                        TipoPaso.GRUPO -> {
+                                            val g = p.grupo!!
+                                            // El paso y los que se eligen debajo de sus opciones.
+                                            (listOf(g) + grupos.filter { it != g && grupoDePantalla(grupos, it) == g }).forEach { h ->
+                                                mostrados += h.id
+                                                filaGrupo(h)
+                                            }
+                                        }
+                                        TipoPaso.INGREDIENTES -> FilaResumen(
+                                            tituloIngredientes,
+                                            (sin + extrasIng).joinToString(" · ").ifEmpty { "Con todos sus ingredientes" },
+                                            vacio = sin.isEmpty() && extrasIng.isEmpty(),
+                                            alCambiar = { irA(i, cambiar = true) },
+                                        )
+                                        TipoPaso.EXTRAS -> FilaResumen(
+                                            tituloExtras,
+                                            extrasFuera.joinToString(" · ").ifEmpty { "Nada elegido" },
+                                            vacio = extrasFuera.isEmpty(),
+                                            alCambiar = { irA(i, cambiar = true) },
+                                        )
+                                        TipoPaso.OPCIONES -> FilaResumen(
+                                            tituloOpciones,
+                                            marcadas.joinToString(" · ").ifEmpty { "Nada elegido" },
+                                            vacio = marcadas.isEmpty(),
+                                            alCambiar = { irA(i, cambiar = true) },
+                                        )
+                                        else -> Unit
+                                    }
                                 }
+                                grupos.filter { it.id !in mostrados }.forEach { filaGrupo(it) }
+                                val quitadosOpciones = sinDeOpcionesElegidas()
+                                if (quitadosOpciones.isNotEmpty()) FilaResumen("Quitado del menú", quitadosOpciones.joinToString(", "))
                                 if (notaLibre.isNotBlank() && iOpc >= 0) FilaResumen("Nota", notaLibre.trim())
                                 // Sin paso de opciones, la nota se escribe aquí.
                                 if (iOpc < 0) {
@@ -608,7 +633,7 @@ fun AsistenteProducto(
                                     Text(if (desdeResumen) "Resumen" else "Atrás", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tinta, maxLines = 1)
                                 }
                             }
-                            if (ofrecerSinCambios && actual.tipo != TipoPaso.RESUMEN) {
+                            if (ofrecerSinCambios && !desdeResumen && actual.tipo != TipoPaso.RESUMEN) {
                                 BotonSinCambios(plano?.tamano, !sinCambiosBloqueado, compacto = true, modifier = Modifier.weight(1.2f), alPulsar = ::continuarSinCambios)
                             }
                             BotonPrincipal(
@@ -627,7 +652,7 @@ fun AsistenteProducto(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BotonRedondoKiosco(Icons.AutoMirrored.Filled.ArrowBack, "Volver", ::atras)
-                        if (ofrecerSinCambios && actual.tipo != TipoPaso.RESUMEN && actual.tipo != TipoPaso.COMPLETA) {
+                        if (ofrecerSinCambios && !desdeResumen && actual.tipo != TipoPaso.RESUMEN && actual.tipo != TipoPaso.COMPLETA) {
                             BotonSinCambios(plano?.tamano, !sinCambiosBloqueado, compacto = false, modifier = Modifier.weight(1f), alPulsar = ::continuarSinCambios)
                         }
                         val total = precio * unidades + complementos.entries.sumOf { (id, n) -> (sugerencias.firstOrNull { it.id == id }?.precio ?: 0L) * n }

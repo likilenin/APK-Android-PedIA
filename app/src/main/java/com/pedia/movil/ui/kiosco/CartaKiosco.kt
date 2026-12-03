@@ -1,5 +1,8 @@
 package com.pedia.movil.ui.kiosco
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -110,7 +113,10 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
 
     Box(Modifier.fillMaxSize().background(Crema)) {
         Column(Modifier.fillMaxSize()) {
+          // Las familias van en una columna a la izquierda: la pantalla del kiosko es alargada y así caben muchas.
+          Row(Modifier.weight(1f)) {
             FranjaCategorias(carta, api, categoria?.id) { vm.categoria = it }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     categoria?.nombre.orEmpty(),
@@ -146,6 +152,8 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
                     }
                 }
             }
+            }
+          }
             BarraKiosco(
                 unidades = vm.unidades,
                 total = vm.total,
@@ -197,10 +205,17 @@ private fun DialogoCancelar(alConfirmar: () -> Unit, alCancelar: () -> Unit) {
 @Composable
 private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, alElegir: (Long) -> Unit) {
     val movil = esMovil()
-    Surface(color = Color.White, shadowElevation = 3.dp) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    val lista = rememberLazyListState()
+    // La familia elegida siempre a la vista.
+    LaunchedEffect(elegida) {
+        val i = carta.categorias.indexOfFirst { it.id == elegida }
+        if (i >= 0) lista.animateScrollToItem(maxOf(0, i - 1))
+    }
+    Surface(color = Color.White, shadowElevation = 3.dp, modifier = Modifier.fillMaxHeight().width(if (movil) 116.dp else 150.dp)) {
+        LazyColumn(
+            state = lista,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(carta.categorias, key = { it.id }) { cat ->
                 val marcada = cat.id == elegida
@@ -210,7 +225,7 @@ private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, alEleg
                     color = Color.White,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(if (marcada) 3.dp else 1.dp, if (marcada) Acento else Color(0xFFE5E7EB)),
-                    modifier = Modifier.width(if (movil) 108.dp else 140.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {
                         ImagenProducto(
@@ -221,11 +236,12 @@ private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, alEleg
                         )
                         Text(
                             cat.nombre,
-                            fontSize = if (movil) 13.sp else 15.sp,
+                            fontSize = if (movil) 12.sp else 15.sp,
+                            lineHeight = if (movil) 14.sp else 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (marcada) Color.White else Tinta,
                             textAlign = TextAlign.Center,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().background(if (marcada) Acento else Color.White).padding(vertical = 6.dp, horizontal = 4.dp),
                         )
