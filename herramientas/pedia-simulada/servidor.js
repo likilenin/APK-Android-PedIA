@@ -71,7 +71,29 @@ const productos = [
     ],
   }),
 ];
+// Regalo de la oferta de pizzas: se elige el refresco (pasos). No está en ninguna carta y PedIA lo pone a 0 €.
+const PASOS_REGALO = [{ id: 90, nombre: 'Elige tu refresco', obligatorio: true, max_selecciones: 1, opciones: [
+  { id: 901, texto: 'Coca-Cola', agotada: false }, { id: 902, texto: 'Fanta', agotada: true }, { id: 903, texto: 'Agua', agotada: false },
+] }];
+productos.push(P(3, 'Refresco de regalo', 0, { canal_kiosco: 0, canal_barra: 0, grupos: PASOS_REGALO }));
+const ID_REGALO = productos[productos.length - 1].id;
 for (const p of productos) if (!p.grupos) p.grupos = [];
+
+// Bajas temporales (PedIA: dar de baja un producto o una familia para hoy). Se cambian con
+//   curl "http://localhost:4100/simular-baja?producto=4&baja=1"   o   ?familia=2&baja=1   (baja=0 para volver a darlo de alta)
+const bajasProductos = new Set();
+const bajasFamilias = new Set();
+const deBaja = (p) => bajasProductos.has(p.id) || bajasFamilias.has(p.categoria_id);
+const vistaProducto = (p) => (deBaja(p) ? { ...p, de_baja: 1, disponible: 0 } : { ...p, de_baja: 0 });
+
+// Ofertas del kiosko (GET /api/canales/kiosco/carta → ofertas). SIN_OFERTAS=1 para una PedIA sin ofertas.
+const ofertas = process.env.SIN_OFERTAS ? [] : [
+  { id: 1, nombre: 'Cortapizzas de regalo', texto: 'Por pedidos de 25 € o más, te llevas un cortapizzas.', foto_path: null, desde: null, hasta: null,
+    condicion: { tipo: 'importe', importe_minimo: 2500 }, regalo: { nombre: 'Cortapizzas', cantidad: 1, producto_id: null, pasos: [] } },
+  { id: 2, nombre: '2 pizzas = refresco gratis', texto: 'Por cada 2 pizzas, un refresco de regalo.', foto_path: null, desde: '2020-01-01', hasta: null,
+    condicion: { tipo: 'cantidad', cantidad: 2, familias: [{ id: 2, nombre: 'Pizzas' }], opcion: null, repetir: true },
+    regalo: { nombre: 'Refresco', cantidad: 1, producto_id: ID_REGALO, pasos: PASOS_REGALO } },
+];
 const config = [
   { clave: 'local_nombre', valor: NOMBRE_LOCAL, cifrado: false },
   // Mesas por zonas, como PedIA: T1..T4 (terraza), S1..S6 (salón) y B1..B3 (barra). mesas_cantidad es la suma.
@@ -88,6 +110,10 @@ const camareros = process.env.SIN_CAMAREROS ? [] : [
   { id: 2, nombre: 'Luis', activo: 1 },
   { id: 3, nombre: 'Marta', activo: 1 },
 ];
+let codigoVivo = null;
+const dispositivos = [];
+const fallos = { n: 0, hasta: 0 };
+if (process.env.EMPAREJADO) { codigoVivo = { codigo: process.env.CODIGO || '12345678', caduca: Date.now() + 10 * 60000 }; }
 const nombreCamarero = (id) => (camareros.find((x) => x.id === id) || {}).nombre || null;
 const camareroValido = (valor) => {
   if (valor === undefined || valor === null || valor === '') return null;
@@ -108,6 +134,7 @@ const completar = (p) => {
 const linea = (it) => {
   const prod = productos.find((x) => x.id === it.producto_id);
   if (!prod) throw Object.assign(new Error(`producto ${it.producto_id} no existe`), { status: 400 });
+  if (deBaja(prod)) throw Object.assign(new Error(`«${prod.nombre}» no está disponible hoy`), { status: 409, codigo: 'PRODUCTO_DE_BAJA' });
   if (!prod.disponible) throw Object.assign(new Error(`producto "${prod.nombre}" no está disponible`), { status: 409 });
   const elegidas = prod.grupos.flatMap((g) => g.opciones).filter((o) => (it.selecciones || []).includes(o.id));
   const faltan = prod.grupos.filter((g) => g.obligatorio && !g.opciones.some((o) => elegidas.includes(o)));
@@ -122,7 +149,7 @@ const linea = (it) => {
     return `${n === 2 ? 'doble ' : n === 3 ? 'triple ' : n > 3 ? `${n}x ` : ''}${base}${importe ? ` +${(importe / 100).toFixed(2).replace('.', ',')} €` : ''}`;
   };
   const notas = [...elegidas.map((o) => o.texto), ...(it.notas ? [it.notas] : []), ...extras.map(textoExtra)].join(', ') || null;
-  const precio = prod.precio + elegidas.reduce((s, o) => s + o.suplemento, 0) + extras.reduce((s, e) => s + (e.def ? e.def.suplemento * e.n : 0), 0);
+  const precio = prod.id === ID_REGALO ? 0 : prod.precio + elegidas.reduce((s, o) => s + (o.suplemento || 0), 0) + extras.reduce((s, e) => s + (e.def ? e.def.suplemento * e.n : 0), 0);
   return { id: siguienteItem++, producto_id: prod.id, cantidad: it.cantidad || 1, precio_unitario: precio, notas, producto_nombre: prod.nombre, producto_iva_porcentaje: null };
 };
 
@@ -159,7 +186,39 @@ const servidor = http.createServer((req, res) => {
         flujo.on('end', () => res.end());
         return;
       }
-      if (ruta === '/api/health') return responder(res, 200, { ok: true });
+      // Como la PedIA nueva: nombre del local e identificador públicos (SALUD_ANTIGUA=1 para la de antes, solo { ok: true }).
+      if (ruta === '/api/health') return responder(res, 200, process.env.SALUD_ANTIGUA ? { ok: true } : { ok: true, local_nombre: NOMBRE_LOCAL, pedia_id: process.env.PEDIA_ID || `sim-${PUERTO}` });
+      // Emparejado de dispositivos (Ajustes > Red local > Emparejar un dispositivo): código de 8 cifras de un solo uso, 10 minutos,
+      // 5 fallos seguidos = 1 minuto de espera. Con EMPAREJADO=1 todo lo que no sea público exige el token que entrega.
+      if (ruta === '/simular-codigo') {
+        codigoVivo = { codigo: String(Math.floor(Math.random() * 1e8)).padStart(8, '0'), caduca: Date.now() + 10 * 60000 };
+        log('>>> CÓDIGO DE EMPAREJAMIENTO', codigoVivo.codigo);
+        return responder(res, 200, { codigo: codigoVivo.codigo });
+      }
+      if (ruta === '/simular-quitar-dispositivos') {
+        const n = dispositivos.length; dispositivos.length = 0;
+        log('>>> DISPOSITIVOS QUITADOS', n);
+        return responder(res, 200, { quitados: n });
+      }
+      // SIN_EMPAREJAR=1: una PedIA que aún no tiene el emparejado por código (con TOKEN, esa ruta da 401 como las demás).
+      if (ruta === '/api/dispositivos/emparejar' && req.method === 'POST' && !process.env.SIN_EMPAREJAR) {
+        if (fallos.hasta > Date.now()) return responder(res, 429, { error: 'Demasiados intentos. Espera un minuto y vuelve a probar.', codigo: 'DEMASIADOS_INTENTOS', espera_segundos: Math.ceil((fallos.hasta - Date.now()) / 1000) });
+        const dado = String(body.codigo || '').replace(/[\s-]/g, '');
+        if (!codigoVivo || codigoVivo.caduca < Date.now() || dado !== codigoVivo.codigo) {
+          if (++fallos.n >= 5) { fallos.n = 0; fallos.hasta = Date.now() + 60000; }
+          return responder(res, 401, { error: 'Código incorrecto o caducado. Pide uno nuevo en PedIA, en Ajustes > Red local.', codigo: 'CODIGO_INCORRECTO' });
+        }
+        codigoVivo = null; fallos.n = 0;
+        const token = 'tk-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        dispositivos.push({ id: dispositivos.length + 1, nombre: String(body.nombre || 'Dispositivo').slice(0, 60), token });
+        log('>>> DISPOSITIVO EMPAREJADO', body.nombre);
+        return responder(res, 201, { ok: true, token, dispositivo_id: dispositivos.length, nombre: body.nombre });
+      }
+      const tokenRecibido = req.headers['x-dispositivo-token'];
+      const autorizado = () => (process.env.TOKEN && tokenRecibido === process.env.TOKEN) || dispositivos.some((d) => d.token === tokenRecibido);
+      if ((process.env.TOKEN || process.env.EMPAREJADO) && !ruta.startsWith('/pago') && !ruta.startsWith('/uploads') && !autorizado()) {
+        return responder(res, 401, { error: 'Dispositivo no autorizado: falta o no es válido el token (X-Dispositivo-Token).', codigo: 'DISPOSITIVO_NO_AUTORIZADO' });
+      }
       let mp;
       if ((mp = ruta.match(/^\/pago\/(\d+)\/tarjeta$/))) {
         const id = mp[1];
@@ -200,11 +259,25 @@ const servidor = http.createServer((req, res) => {
         if (p.cocina_retenida) { p.cocina_retenida = 0; log('>>> COMANDA A COCINA', p.id, '(al cobrarse)'); }
         return responder(res, 200, { ok: true });
       }
-      if (ruta === '/api/categorias') return responder(res, 200, categorias);
+      if (ruta === '/simular-baja') {
+        const baja = url.searchParams.get('baja') !== '0';
+        const pr = Number(url.searchParams.get('producto')); const fa = Number(url.searchParams.get('familia'));
+        if (pr) baja ? bajasProductos.add(pr) : bajasProductos.delete(pr);
+        if (fa) baja ? bajasFamilias.add(fa) : bajasFamilias.delete(fa);
+        log('>>> BAJAS', 'productos', [...bajasProductos], 'familias', [...bajasFamilias]);
+        return responder(res, 200, { productos: [...bajasProductos], familias: [...bajasFamilias] });
+      }
+      const conBajas = url.searchParams.get('con_bajas') === '1';
+      if (ruta === '/api/categorias') {
+        const vista = categorias.map((c) => ({ ...c, de_baja: bajasFamilias.has(c.id) ? 1 : 0 }));
+        return responder(res, 200, conBajas ? vista : vista.filter((c) => !c.de_baja));
+      }
       if (ruta === '/api/productos') {
         const canal = (url.searchParams.get('canal') || '').toLowerCase();
-        return responder(res, 200, canal ? productos.filter((p) => p[`canal_${canal}`] !== 0) : productos);
+        const lista = (canal ? productos.filter((p) => p[`canal_${canal}`] !== 0) : productos).map(vistaProducto);
+        return responder(res, 200, conBajas ? lista : lista.filter((p) => !p.de_baja));
       }
+      if (ruta === '/api/canales/kiosco/carta') return responder(res, 200, { ofertas });
       if (ruta === '/api/config') return responder(res, 200, config);
       if (ruta === '/api/camareros' && req.method === 'GET') {
         if (process.env.SIN_CAMAREROS_404) return responder(res, 404, { error: 'ruta no simulada' });
@@ -279,7 +352,7 @@ const servidor = http.createServer((req, res) => {
       }
       responder(res, 404, { error: 'ruta no simulada' });
     } catch (err) {
-      responder(res, err.status || 500, { error: err.message });
+      responder(res, err.status || 500, { error: err.message, ...(err.codigo ? { codigo: err.codigo } : {}) });
     }
   });
 });

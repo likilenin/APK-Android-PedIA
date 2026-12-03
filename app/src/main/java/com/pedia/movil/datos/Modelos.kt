@@ -12,6 +12,8 @@ data class Categoria(
     val nombre: String,
     val orden: Int = 0,
     val activo: Int = 1,
+    /** 1 si la familia está de baja temporal: sus productos vienen con de_baja = 1. */
+    @SerialName("de_baja") val deBaja: Int = 0,
 )
 
 @Serializable
@@ -23,6 +25,8 @@ data class Producto(
     val precio: Long,
     @SerialName("foto_path") val fotoPath: String? = null,
     val disponible: Int = 1,
+    /** 1 si está de baja temporal en PedIA (él o su familia): se enseña en gris, «No disponible hoy». */
+    @SerialName("de_baja") val deBaja: Int = 0,
     val orden: Int = 0,
     val opciones: List<String> = emptyList(),
     /** Menús: grupos de opciones que hay que elegir al pedirlo ("Bebida", "Patatas"...). */
@@ -38,7 +42,10 @@ data class Producto(
     /** Nombres propios y orden de los pasos fijos del carrusel de pedido (los configura el dueño en PedIA). */
     @SerialName("titulos_pasos") val titulosPasos: TitulosPasos = TitulosPasos(),
 ) {
-    val estaDisponible get() = disponible == 1
+    val estaDisponible get() = disponible == 1 && deBaja == 0
+
+    /** Por qué no se puede pedir: de baja hoy o agotado. */
+    val textoNoDisponible get() = if (deBaja == 1) "No disponible hoy" else "Agotado"
     val esMenu get() = grupos.isNotEmpty()
 
     /**
@@ -175,6 +182,8 @@ data class Carta(
     val zonas: List<ZonaMesas>,
     /** IVA general de PedIA (%), el que se usa en el ticket para los productos sin IVA propio. */
     val ivaGeneral: Double = 10.0,
+    /** Ofertas del kiosko (solo en la carta del kiosko). */
+    val ofertas: List<Oferta> = emptyList(),
 ) {
     fun productosDe(categoriaId: Long?) = productos.filter { it.categoriaId == categoriaId }
 
@@ -214,6 +223,8 @@ data class LineaCarrito(
     val notaLibre: String = "",
     /** Extras con suplemento y cuántas veces (texto → veces). PedIA suma su precio y los escribe en la nota. */
     val extras: Map<String, Int> = emptyMap(),
+    /** Regalo de una oferta del kiosko (id de la oferta): no se cobra (PedIA lo pone a 0 €) ni cuenta para la oferta. */
+    val regaloDe: Long? = null,
 ) {
     /** Se puede abrir su carrusel para cambiar lo elegido, quitar ingredientes o añadir extras. */
     val editable get() = producto.tieneAsistente
@@ -221,12 +232,12 @@ data class LineaCarrito(
     val suplemento get() = opcionesElegidas.sumOf { it.suplemento }
     private val suplementoExtras
         get() = extras.entries.sumOf { (texto, veces) -> (producto.extrasDisponibles.firstOrNull { it.texto == texto }?.suplemento ?: 0L) * veces }
-    val precioUnidad get() = producto.precio + suplemento + suplementoExtras
+    val precioUnidad get() = if (regaloDe != null) 0L else producto.precio + suplemento + suplementoExtras
     /** Lo elegido del menú, los extras y las notas, para enseñarlo en pantalla ("Cocacola, sin queso, extra bacón"). */
     val detalle
         get() = (opcionesElegidas.map { it.texto } + extras.map { (t, n) -> textoExtra(t, n) } + listOfNotNull(notas.ifBlank { null }))
             .joinToString(", ")
-    val clave get() = "${producto.id}|${selecciones.sorted().joinToString(",")}|$notas|${extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}x${it.value}" }}"
+    val clave get() = "${regaloDe ?: ""}|${producto.id}|${selecciones.sorted().joinToString(",")}|$notas|${extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}x${it.value}" }}"
     val subtotal get() = precioUnidad * cantidad
 }
 

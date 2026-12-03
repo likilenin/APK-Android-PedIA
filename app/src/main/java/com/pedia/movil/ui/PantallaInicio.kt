@@ -59,6 +59,7 @@ fun PantallaInicio(ajustes: Ajustes, alElegirModo: (Modo) -> Unit, alAbrirAjuste
         is EstadoConexion.Buscando -> null to e.texto
         is EstadoConexion.Conectado -> true to "Conectado con ${e.nombre ?: "PedIA"} (${e.ip})"
         is EstadoConexion.ElegirLocal -> null to "Elige con qué local quieres conectarte"
+        is EstadoConexion.NecesitaCodigo -> null to "Falta el código de emparejamiento"
         is EstadoConexion.Sin -> false to e.mensaje
     }
 

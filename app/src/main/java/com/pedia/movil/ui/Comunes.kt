@@ -300,8 +300,12 @@ fun DialogoElegirLocal(estado: EstadoConexion.ElegirLocal, alElegir: (PediaEncon
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (estado.guardado != null) "No se encuentra «${estado.guardado}» en la wifi. Estos son los locales que hay:"
-                    else "Se han encontrado varios locales en la wifi:",
+                    when {
+                        estado.guardado != null -> "No se encuentra «${estado.guardado}» en la wifi. Estos son los locales que hay:"
+                        estado.locales.size == 1 -> "Este es el PedIA que hay en la wifi. Tócalo para conectar este dispositivo; " +
+                            "a partir de ahí se conectará siempre a él."
+                        else -> "Elige tu local. Este dispositivo se conectará siempre a él."
+                    },
                     fontSize = 15.sp,
                 )
                 estado.locales.forEach { local ->

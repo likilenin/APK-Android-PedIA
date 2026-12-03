@@ -45,22 +45,31 @@ object Cartas {
         local.carta = null
     }
 
+    /** Vuelve a leer ya la carta del kiosko y espera a tenerla (tras un «no disponible» al pedir). */
+    suspend fun recargarKiosco(ajustes: Ajustes) = recargar(kiosco, ajustes, CANAL_KIOSCO)
+
+    suspend fun recargarLocal(ajustes: Ajustes) = recargar(local, ajustes, CANAL_LOCAL)
+
     private fun cargar(estado: EstadoCarta, ajustes: Ajustes, canal: String, forzar: Boolean) {
         if (ajustes.servidorIp.isBlank() || (estado.cargando && !forzar)) return
+        alcance.launch { recargar(estado, ajustes, canal) }
+    }
+
+    private suspend fun recargar(estado: EstadoCarta, ajustes: Ajustes, canal: String): Carta? {
+        if (ajustes.servidorIp.isBlank()) return null
         val numero = ++estado.peticion
         estado.cargando = true
-        alcance.launch {
-            try {
-                val nueva = ajustes.api().cargarCarta(canal)
-                if (numero == estado.peticion) {
-                    estado.carta = nueva
-                    estado.error = null
-                }
-            } catch (e: Exception) {
-                if (numero == estado.peticion) estado.error = e.mensajeUsuario()
-            } finally {
-                if (numero == estado.peticion) estado.cargando = false
+        try {
+            val nueva = ajustes.api().cargarCarta(canal)
+            if (numero == estado.peticion) {
+                estado.carta = nueva
+                estado.error = null
             }
+        } catch (e: Exception) {
+            if (numero == estado.peticion) estado.error = e.mensajeUsuario()
+        } finally {
+            if (numero == estado.peticion) estado.cargando = false
         }
+        return estado.carta
     }
 }

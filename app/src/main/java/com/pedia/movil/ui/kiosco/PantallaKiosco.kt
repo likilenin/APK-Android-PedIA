@@ -249,6 +249,10 @@ private fun Bienvenida(vm: KioscoVM, alAbrirMenu: () -> Unit) {
                         BotonInicio(R.drawable.ic_comer_aqui, "Para tomar aquí", tamano, letra, menos) { vm.empezar(llevar = false) }
                         BotonInicio(R.drawable.ic_para_llevar, "Para llevar", tamano, letra, menos) { vm.empezar(llevar = true) }
                     }
+                    // Las ofertas del kiosko, debajo de las opciones (sin moverlas) y solo si caben sin taparlas.
+                    if (maxHeight - (arribaOpciones + altoBoton * 2 + separacion) >= 130.dp) {
+                        OfertaBienvenida(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).widthIn(max = 640.dp).fillMaxWidth())
+                    }
                 }
                 vm.errorCarta != null -> {
                     Text(

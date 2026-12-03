@@ -10,6 +10,7 @@ import com.pedia.movil.datos.Ajustes
 import com.pedia.movil.datos.Camarero
 import com.pedia.movil.datos.Carta
 import com.pedia.movil.datos.Cartas
+import com.pedia.movil.datos.ErrorPedia
 import com.pedia.movil.datos.ItemPedido
 import com.pedia.movil.datos.LineaCarrito
 import com.pedia.movil.datos.Pedido
@@ -53,6 +54,10 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     var errorCamareros by mutableStateOf<String?>(null)
         private set
 
+    /** El fallo de la lista de camareros es que PedIA pide token de dispositivo. */
+    var faltaToken by mutableStateOf(false)
+        private set
+
     /** Quién está usando ahora el dispositivo (null: nadie elegido o PedIA sin lista de camareros). */
     var camarero by mutableStateOf<Camarero?>(null)
         private set
@@ -77,6 +82,7 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
             val lista = api.camareros()
             camareros = lista
             errorCamareros = null
+            faltaToken = false
             if (lista.isEmpty()) {
                 camarero = null
                 eligiendoCamarero = false
@@ -86,6 +92,7 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
             }
         } catch (e: Exception) {
             errorCamareros = e.mensajeUsuario()
+            faltaToken = (e as? ErrorPedia)?.faltaToken == true
         }
     }
 
@@ -108,15 +115,6 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     fun seguirSinElegir() {
         camarero = null
         eligiendoCamarero = false
-    }
-
-    /** Al salir del modo camarero: la próxima vez que se entre, otra vez «¿Quién eres?». */
-    fun cerrarSesion() {
-        mesaAbierta = null
-        nuevas.clear()
-        camarero = null
-        eligiendoCamarero = true
-        soloMias = false
     }
 
     fun esMia(pedido: Pedido) = camarero != null && pedido.camareroId == camarero?.id
@@ -151,6 +149,8 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     fun abrirMesa(mesa: String) {
         nuevas.clear()
         mesaAbierta = mesa
+        // Al ir a pedir se vuelve a leer la carta: una baja o un alta en PedIA se ve enseguida.
+        cargarCarta()
     }
 
     fun cerrarMesa() {
@@ -197,6 +197,8 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
         val mesa = mesaAbierta ?: return
         if (nuevas.isEmpty() || enviando) return
         enviando = true
+        // La línea que se está mandando cuando la mesa ya tiene pedido: si PedIA la rechaza por no disponible, es esa.
+        var mandando: LineaCarrito? = null
         viewModelScope.launch {
             try {
                 refrescarMesas()
@@ -211,14 +213,26 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
                     // Una a una, quitando de la lista lo que ya ha llegado: si algo falla a
                     // medias, lo que queda en pantalla es justo lo que falta por enviar.
                     while (nuevas.isNotEmpty()) {
+                        mandando = nuevas.first()
                         actualizarPedido(api.anadirItem(existente.id, nuevas.first()))
                         nuevas.removeAt(0)
                     }
+                    mandando = null
                 }
                 aviso = "✓ Comanda de la mesa $mesa enviada a cocina"
                 mesaAbierta = null
             } catch (e: Exception) {
-                aviso = "✗ No se ha enviado: ${e.mensajeUsuario()}"
+                if (e is ErrorPedia && e.productoNoDisponible) {
+                    // Se ha dado de baja (o no es de esta carta) desde que se apuntó: se quita y se vuelve a leer la carta.
+                    val fresca = Cartas.recargarLocal(ajustes)
+                    val porId = fresca?.productos?.associateBy { it.id }.orEmpty()
+                    val fuera = nuevas.filter { l -> l == mandando || (fresca != null && porId[l.producto.id]?.estaDisponible != true) }
+                    nuevas.removeAll(fuera)
+                    val motivo = e.mensajeUsuario().trimEnd().let { if (it.endsWith(".") || it.endsWith("!")) it else "$it." }
+                    aviso = "✗ $motivo" + if (fuera.isNotEmpty()) " Se ha quitado de la comanda." else ""
+                } else {
+                    aviso = "✗ No se ha enviado: ${e.mensajeUsuario()}"
+                }
             } finally {
                 enviando = false
             }

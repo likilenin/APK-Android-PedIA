@@ -26,6 +26,16 @@ class Ajustes(contexto: Context) {
         get() = prefs.getInt("servidor_puerto", 4000)
         set(v) = guardarEntero("servidor_puerto", v)
 
+    /** Token de dispositivos de PedIA (Ajustes > Red local en el ordenador); vacío si PedIA no lo tiene activado. */
+    var servidorToken: String
+        get() = texto("servidor_token")
+        set(v) = guardarTexto("servidor_token", v.trim())
+
+    /** Identificador único del PedIA emparejado (pedia_id de /api/health): lo reconoce aunque cambie de dirección. */
+    var servidorId: String
+        get() = texto("servidor_id")
+        set(v) = guardarTexto("servidor_id", v.trim())
+
     /** Nombre del local al que se conectó la última vez (para reconocerlo en la wifi aunque cambie su dirección). */
     var servidorNombre: String
         get() = texto("servidor_nombre")
@@ -116,5 +126,5 @@ class Ajustes(contexto: Context) {
     val servidorConfigurado get() = servidorIp.isNotBlank()
     val urlBase get() = "http://$servidorIp:$servidorPuerto"
 
-    fun api() = PediaApi(urlBase)
+    fun api() = PediaApi(urlBase, servidorToken) { Conexion.faltaAutorizacion(servidorIp, servidorPuerto, servidorNombre) }
 }

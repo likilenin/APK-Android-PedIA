@@ -21,7 +21,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ErrorPedia(mensaje: String, val codigoHttp: Int = 0) : Exception(mensaje)
+class ErrorPedia(mensaje: String, val codigoHttp: Int = 0, val codigo: String? = null) : Exception(mensaje) {
+    /** PedIA tiene activado el token de dispositivos (Ajustes > Red local) y falta o no vale el de esta app. */
+    val faltaToken get() = codigo == "DISPOSITIVO_NO_AUTORIZADO"
+
+    /** Al pedir: un producto se ha dado de baja o no se puede pedir por este canal desde que se leyó la carta. */
+    val productoNoDisponible get() = codigo == "PRODUCTO_DE_BAJA" || codigo == "NO_DISPONIBLE_EN_CANAL"
+}
 
 /** Mensaje para enseñar al usuario a partir de cualquier error. */
 fun Throwable.mensajeUsuario(): String = when (this) {
@@ -35,7 +41,12 @@ private val ESTADOS_ACTIVOS_MESA = listOf("pendiente", "aceptado", "en_preparaci
 // Cliente de la API REST que PedIA ya expone en la red local (puerto 4000 por defecto).
 // PedIA es el master: todo lo que se pide aquí se guarda allí, y PedIA lo imprime en
 // cocina y lo muestra en su tablero igual que un pedido hecho en el propio TPV.
-class PediaApi(private val urlBase: String) {
+class PediaApi(
+    private val urlBase: String,
+    private val token: String = "",
+    /** Se llama cuando PedIA rechaza a este dispositivo por no estar emparejado (o haberlo quitado). */
+    private val alNoAutorizado: (() -> Unit)? = null,
+) {
 
     companion object {
         val json = Json {
@@ -65,14 +76,27 @@ class PediaApi(private val urlBase: String) {
                 metodo == "POST" || metodo == "PATCH" || metodo == "PUT" -> "{}".toRequestBody(tipoJson)
                 else -> null
             }
-            val request = Request.Builder().url(urlBase + ruta).method(metodo, body).build()
+            // Con el token de dispositivos activado en PedIA (Ajustes > Red local), todo lo que no sea de su propio equipo lo lleva.
+            val request = Request.Builder().url(urlBase + ruta).method(metodo, body)
+                .apply { if (token.isNotBlank()) header("X-Dispositivo-Token", token.trim()) }
+                .build()
             try {
                 http.newCall(request).execute().use { respuesta ->
                     val texto = respuesta.body?.string().orEmpty()
                     if (!respuesta.isSuccessful) {
-                        val error = runCatching {
-                            json.parseToJsonElement(texto).jsonObject["error"]?.jsonPrimitive?.content
-                        }.getOrNull()
+                        val cuerpoError = runCatching { json.parseToJsonElement(texto).jsonObject }.getOrNull()
+                        val error = cuerpoError?.get("error")?.jsonPrimitive?.content
+                        val codigo = cuerpoError?.get("codigo")?.jsonPrimitive?.content
+                        if (codigo == "DISPOSITIVO_NO_AUTORIZADO") {
+                            alNoAutorizado?.invoke()
+                            throw ErrorPedia(
+                                if (token.isBlank()) "Este dispositivo no está emparejado con PedIA. Introduce el código de 8 cifras que sale en PedIA, " +
+                                    "en el ordenador (Ajustes > Red local > Emparejar un dispositivo)."
+                                else "PedIA ya no reconoce este dispositivo (¿se ha quitado en PedIA?). Vuelve a emparejarlo con un código nuevo.",
+                                respuesta.code,
+                                codigo,
+                            )
+                        }
                         throw ErrorPedia(
                             error ?: when (respuesta.code) {
                                 423 -> "PedIA está bloqueada (licencia). Revisa PedIA en el ordenador."
@@ -80,6 +104,7 @@ class PediaApi(private val urlBase: String) {
                                 else -> "PedIA ha respondido con un error (${respuesta.code})."
                             },
                             respuesta.code,
+                            codigo,
                         )
                     }
                     texto
@@ -92,14 +117,37 @@ class PediaApi(private val urlBase: String) {
             }
         }
 
+    /**
+     * Empareja este dispositivo con el código de 8 cifras que PedIA enseña en Ajustes > Red local. Devuelve el token que
+     * PedIA da a este dispositivo (solo se entrega una vez); a partir de ahí se manda en cada petición.
+     */
+    suspend fun emparejar(codigo: String, nombre: String): String =
+        json.parseToJsonElement(
+            peticion("POST", "/api/dispositivos/emparejar", buildJsonObject { put("codigo", codigo); put("nombre", nombre) })
+        ).jsonObject["token"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            ?: throw ErrorPedia("PedIA no ha devuelto el emparejado. ¿Está PedIA actualizada?")
+
     suspend fun salud(): Boolean = peticion("GET", "/api/health").contains("ok")
 
-    // Con canal ("kiosco"), PedIA solo devuelve lo que ese canal puede pedir.
+    // Con canal ("kiosco"), PedIA solo devuelve lo que ese canal puede pedir. Con con_bajas=1 manda también lo que está de
+    // baja temporal (de_baja = 1), para enseñarlo en gris en vez de que desaparezca.
+    private fun consultaCarta(canal: String?) = "?" + listOfNotNull(canal?.let { "canal=$it" }, "con_bajas=1").joinToString("&")
+
     suspend fun categorias(canal: String? = null): List<Categoria> =
-        json.decodeFromString(peticion("GET", "/api/categorias" + (canal?.let { "?canal=$it" } ?: "")))
+        json.decodeFromString(peticion("GET", "/api/categorias" + consultaCarta(canal)))
 
     suspend fun productos(canal: String? = null): List<Producto> =
-        json.decodeFromString(peticion("GET", "/api/productos" + (canal?.let { "?canal=$it" } ?: "")))
+        json.decodeFromString(peticion("GET", "/api/productos" + consultaCarta(canal)))
+
+    /** Ofertas del kiosko (campo «ofertas» de la carta del canal). Vacía si no hay o si PedIA aún no las tiene. */
+    suspend fun ofertasKiosco(): List<Oferta> = try {
+        json.parseToJsonElement(peticion("GET", "/api/canales/kiosco/carta")).jsonObject["ofertas"]
+            ?.let { json.decodeFromJsonElement<List<Oferta>>(it) }
+            .orEmpty()
+            .filter { it.vigente() }
+    } catch (e: ErrorPedia) {
+        if (e.codigoHttp == 404) emptyList() else throw e
+    }
 
     suspend fun configuracion(): Map<String, String> =
         json.decodeFromString<List<EntradaConfig>>(peticion("GET", "/api/config"))
@@ -109,8 +157,9 @@ class PediaApi(private val urlBase: String) {
         val cats = async { categorias(canal) }
         val prods = async { productos(canal) }
         val config = async { runCatching { configuracion() }.getOrDefault(emptyMap()) }
+        val ofertas = async { if (canal == Cartas.CANAL_KIOSCO) runCatching { ofertasKiosco() }.getOrDefault(emptyList()) else emptyList() }
 
-        val activas = cats.await().filter { it.activo == 1 }.sortedWith(compareBy({ it.orden }, { it.id }))
+        val activas = cats.await().filter { it.activo == 1 || it.deBaja == 1 }.sortedWith(compareBy({ it.orden }, { it.id }))
         val idsActivas = activas.map { it.id }.toSet()
         val productos = prods.await()
             .filter { it.categoriaId in idsActivas && it.nombre != NOMBRE_PRODUCTO_VOZ }
@@ -124,6 +173,7 @@ class PediaApi(private val urlBase: String) {
             nombreLocal = cfg["local_nombre"]?.takeIf { it.isNotBlank() } ?: "PedIA",
             zonas = zonasDeMesas(cfg),
             ivaGeneral = cfg["iva_porcentaje"]?.replace(',', '.')?.toDoubleOrNull() ?: 10.0,
+            ofertas = ofertas.await(),
         )
     }
 

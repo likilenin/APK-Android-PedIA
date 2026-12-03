@@ -515,9 +515,14 @@ private fun textosDe(paso: PasoAsistente, producto: Producto): Pair<String, Stri
         "¿Quieres añadir ${paso.grupo.nombre.lowercase()}?" to
             (if (paso.grupo.maxSelecciones > 1) "Puedes elegir hasta ${paso.grupo.maxSelecciones}" else "Es opcional")
     } else {
-        // "Elige tu bebida", "Elige tus patatas".
-        val nombre = paso.grupo.nombre.trim().lowercase()
-        (if (nombre.endsWith("s")) "Elige tus $nombre" else "Elige tu $nombre") to null
+        // "Elige tu bebida", "Elige tus patatas". Si el paso ya es una frase ("Elige tu refresco"), tal cual.
+        val original = paso.grupo.nombre.trim()
+        val nombre = original.lowercase()
+        when {
+            listOf("elige", "escoge", "selecciona", "¿").any { nombre.startsWith(it) } -> original
+            nombre.endsWith("s") -> "Elige tus $nombre"
+            else -> "Elige tu $nombre"
+        } to null
     }
     is PasoAsistente.IngredientesDeOpcion -> "Personaliza tu ${paso.opcion.texto}" to "Toca lo que quieras quitar"
     PasoAsistente.Ingredientes -> (producto.titulosPasos.ingredientes ?: "Ingredientes") to "Toca lo que quieras quitar"

@@ -23,8 +23,9 @@ Kotlin + Jetpack Compose. Android 8.0 o superior.
   bienvenida + PIN.
 
 **Camarero**
-- Al entrar, **«¿Quién eres?»**: se elige el nombre de la lista de camareros de PedIA (*Ajustes > Personal*).
-  Se cambia tocando el nombre arriba o en el menú ⋮. Sin lista en PedIA, se usa el nombre fijo de Ajustes.
+- Al abrir la app, **«¿Quién eres?»**: se elige el nombre de la lista de camareros de PedIA (*Ajustes > Personal*).
+  Se recuerda hasta que se cierre la app o se cambie desde ella (tocando el nombre arriba o en el menú ⋮),
+  también si se cambia de modo y se vuelve. Sin lista en PedIA, se usa el nombre fijo de Ajustes.
 - Cada comanda nueva lleva el camarero (PedIA lo pone en el ticket) y su inicial y color salen en la mesa.
   El filtro **«Mis mesas»** oculta las de otros. Cualquiera puede tocar la comanda de otro: **«Coger esta
   comanda»** o **«Pasar a otro camarero»** en el menú de la mesa.
@@ -38,6 +39,18 @@ Kotlin + Jetpack Compose. Android 8.0 o superior.
   mesa, liberar mesa, quitar productos ya enviados.
 
 Ajustes abre directamente. El PIN (de fábrica: `1234`) solo se pide en el kiosko, tras los 5 toques en la esquina.
+
+## Emparejado con PedIA
+
+**La primera vez** la app busca PedIA en la wifi y enseña la lista de locales (aunque solo haya uno) para elegir el suyo; si PedIA exige
+emparejar, pide después el código. **A partir de ahí se conecta siempre a ese local sin preguntar nada**: si el ordenador cambia de
+dirección lo vuelve a encontrar por su identificador (`pedia_id` de `/api/health`) y nunca se conecta a otro PedIA. Para cambiar de
+local: Ajustes > Conexión con PedIA.
+
+Si PedIA exige emparejar los dispositivos (*Ajustes > Red local > Emparejar un dispositivo*, necesita el cambio de `PROMPT-EMPAREJADO.md` en PedIA),
+al abrir la app sale **«Empareja este dispositivo»** y se escribe el código de 8 cifras que enseña PedIA (vale 10 minutos y se usa una vez).
+El acceso queda guardado en el dispositivo; si se quita en PedIA, la app vuelve a pedir el código. Si PedIA no lo exige, no se pide nada.
+En Ajustes se puede **desemparejar** el dispositivo o pegar un token manual (PedIA > Red local > Token de dispositivos).
 
 ## Puesta en marcha
 

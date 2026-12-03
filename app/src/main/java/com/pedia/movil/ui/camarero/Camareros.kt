@@ -98,9 +98,10 @@ fun PantallaElegirCamarero(vm: CamareroVM, ajustes: Ajustes, alAbrirAjustes: () 
                     items(vm.camareros, key = { it.id }) { c -> TarjetaCamarero(c, esUltimo = c.id == ultimo) { vm.elegirCamarero(c) } }
                 }
                 vm.errorCamareros != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    AvisoError("No se puede ver la lista de camareros: ${vm.errorCamareros}")
+                    AvisoError(vm.errorCamareros ?: "No se puede ver la lista de camareros")
                     Spacer(Modifier.height(8.dp))
                     Text("Se vuelve a intentar solo cada pocos segundos.", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+                    if (vm.faltaToken) TextButton(onClick = alAbrirAjustes) { Text("Abrir ajustes", color = Color.White) }
                     TextButton(onClick = vm::seguirSinElegir) { Text("Entrar sin elegir camarero", color = Color.White) }
                 }
                 else -> CircularProgressIndicator(color = Color.White)

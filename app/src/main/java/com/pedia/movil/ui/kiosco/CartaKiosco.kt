@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import com.pedia.movil.datos.Oferta
+import com.pedia.movil.datos.comoProducto
 import com.pedia.movil.R
 import com.pedia.movil.datos.Ajustes
 import com.pedia.movil.datos.Carta
@@ -119,6 +121,7 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
                 )
                 EtiquetaLugar(vm.paraLlevar)
             }
+            if (vm.ofertas.isNotEmpty()) FranjaOfertas(vm)
             // Al cambiar de categoría, los productos se funden con los nuevos.
             AnimatedContent(
                 targetState = categoria?.id,
@@ -298,7 +301,7 @@ private fun TarjetaProductoKiosco(
                 ImagenProducto(urlFoto, icono, Modifier.fillMaxWidth().aspectRatio(1.25f))
                 if (!disponible) {
                     Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                        Text("AGOTADO", fontWeight = FontWeight.Black, color = GrisTexto, fontSize = 18.sp)
+                        Text(producto.textoNoDisponible.uppercase(), fontWeight = FontWeight.Black, color = GrisTexto, fontSize = 18.sp, textAlign = TextAlign.Center)
                     }
                 }
                 if (enPedido > 0) {
@@ -464,6 +467,7 @@ fun ResumenKiosco(vm: KioscoVM, ajustes: Ajustes) {
     var productoAbierto by remember { mutableStateOf<Producto?>(null) }
     var lineaEditada by remember { mutableStateOf<LineaCarrito?>(null) }
     var confirmarCancelar by remember { mutableStateOf(false) }
+    var regaloAbierto by remember { mutableStateOf<Oferta?>(null) }
     val sugerencias = vm.sugerencias()
     val movil = esMovil()
 
@@ -493,6 +497,11 @@ fun ResumenKiosco(vm: KioscoVM, ajustes: Ajustes) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     FilaLugar(vm.paraLlevar, habilitada = !enviando, alCambiar = vm::cambiarLugar)
                 }
+                if (vm.ofertas.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        PanelOfertas(vm, habilitado = !enviando, alElegirRegalo = { regaloAbierto = it })
+                    }
+                }
                 if (sugerencias.isNotEmpty() && !enviando) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text("¿Te apetece algo más?", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Tinta, modifier = Modifier.padding(top = 12.dp))
@@ -519,11 +528,19 @@ fun ResumenKiosco(vm: KioscoVM, ajustes: Ajustes) {
         }
         AvisoAnadido(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = if (movil) 96.dp else 110.dp))
         AnimatedContent(
-            targetState = productoAbierto to lineaEditada,
+            targetState = Triple(productoAbierto, lineaEditada, regaloAbierto),
             transitionSpec = { (slideInVertically(tween(320)) { it / 5 } + fadeIn(tween(220))) togetherWith fadeOut(tween(180)) },
             label = "asistente",
-        ) { (producto, linea) ->
+        ) { (producto, linea, oferta) ->
+            val regaloProducto = oferta?.regalo?.comoProducto()
             when {
+                oferta != null && regaloProducto != null -> AsistenteProducto(
+                    producto = regaloProducto,
+                    carta = carta,
+                    api = api,
+                    alTerminar = { principal, _ -> vm.anadirRegalo(oferta, principal); regaloAbierto = null },
+                    alCerrar = { regaloAbierto = null },
+                )
                 linea != null -> AsistenteProducto(
                     producto = linea.producto,
                     carta = carta,
@@ -603,7 +620,8 @@ private fun LineaRevisa(
         Column(Modifier.weight(1f)) {
             Row {
                 Text(linea.producto.nombre, fontSize = if (movil) 18.sp else 20.sp, fontWeight = FontWeight.ExtraBold, color = Tinta, modifier = Modifier.weight(1f))
-                Text(euros(linea.subtotal), fontSize = if (movil) 18.sp else 20.sp, fontWeight = FontWeight.Black, color = Tinta)
+                if (linea.regaloDe != null) Text("🎁 Regalo", fontSize = if (movil) 17.sp else 19.sp, fontWeight = FontWeight.Black, color = Color(0xFF15803D))
+                else Text(euros(linea.subtotal), fontSize = if (movil) 18.sp else 20.sp, fontWeight = FontWeight.Black, color = Tinta)
             }
             // Lo elegido y lo quitado, una cosa por línea.
             linea.detalle.split(", ").filter { it.isNotBlank() }.forEach {

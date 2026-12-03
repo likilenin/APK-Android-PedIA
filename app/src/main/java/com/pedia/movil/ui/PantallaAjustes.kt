@@ -84,6 +84,7 @@ fun PantallaAjustes(
 
     var ip by remember { mutableStateOf(ajustes.servidorIp) }
     var puerto by remember { mutableStateOf(ajustes.servidorPuerto.toString()) }
+    var token by remember { mutableStateOf(ajustes.servidorToken) }
     var camarero by remember { mutableStateOf(ajustes.nombreCamarero) }
     var impresoraIp by remember { mutableStateOf(ajustes.impresoraIp) }
     var impresoraPuerto by remember { mutableStateOf(ajustes.impresoraPuerto.toString()) }
@@ -118,9 +119,13 @@ fun PantallaAjustes(
 
     fun guardar() {
         // Si se cambia a mano dónde está PedIA, el local de esa dirección pasa a ser el guardado (su nombre se lee al conectar).
-        if (ip.trim() != ajustes.servidorIp || puerto.toIntOrNull()?.let { it != ajustes.servidorPuerto } == true) ajustes.servidorNombre = ""
+        if (ip.trim() != ajustes.servidorIp || puerto.toIntOrNull()?.let { it != ajustes.servidorPuerto } == true) {
+            ajustes.servidorNombre = ""
+            ajustes.servidorId = ""
+        }
         ajustes.servidorIp = ip
         puerto.toIntOrNull()?.let { ajustes.servidorPuerto = it }
+        ajustes.servidorToken = token
         ajustes.nombreCamarero = camarero
         ajustes.impresoraIp = impresoraIp
         impresoraPuerto.toIntOrNull()?.let { ajustes.impresoraPuerto = it }
@@ -200,12 +205,25 @@ fun PantallaAjustes(
                             modifier = Modifier.width(110.dp),
                         )
                     }
+                    OutlinedTextField(
+                        token, { token = it }, label = { Text("Token manual (avanzado)") },
+                        supportingText = {
+                            Text(
+                                if (token.isBlank()) "Si PedIA exige emparejar los dispositivos, al abrir la app pide el código de 8 cifras (PedIA > Ajustes > Red local)."
+                                else "✓ Este dispositivo tiene un acceso guardado para PedIA."
+                            )
+                        },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (token.isNotBlank()) {
+                        OutlinedButton(onClick = { token = ""; ajustes.servidorToken = "" }) { Text("Desemparejar este dispositivo") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(enabled = !buscando, onClick = {
                             buscando = true
                             encontradas = null
                             alcance.launch {
-                                encontradas = buscarPedia(contexto, puerto.toIntOrNull() ?: 4000) { progresoBusqueda = it }
+                                encontradas = buscarPedia(contexto, puerto.toIntOrNull() ?: 4000, token) { progresoBusqueda = it }
                                 buscando = false
                             }
                         }) { Text("Buscar PedIA en la wifi") }
@@ -213,7 +231,7 @@ fun PantallaAjustes(
                             resultadoConexion = "Probando…"
                             alcance.launch {
                                 resultadoConexion = try {
-                                    val carta = PediaApi("http://${ip.trim()}:${puerto.toIntOrNull() ?: 4000}").cargarCarta()
+                                    val carta = PediaApi("http://${ip.trim()}:${puerto.toIntOrNull() ?: 4000}", token).cargarCarta()
                                     "✓ Conectado con ${carta.nombreLocal}: ${carta.productos.size} productos, ${carta.zonas.sumOf { it.cantidad }} mesas."
                                 } catch (e: Exception) {
                                     "✗ ${e.mensajeUsuario()}"

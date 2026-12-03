@@ -13,6 +13,9 @@ import com.pedia.movil.datos.Ajustes
 import com.pedia.movil.datos.Carta
 import com.pedia.movil.datos.Cartas
 import com.pedia.movil.datos.ErrorPedia
+import com.pedia.movil.datos.EstadoOferta
+import com.pedia.movil.datos.Oferta
+import com.pedia.movil.datos.evaluar
 import com.pedia.movil.datos.LineaCarrito
 import com.pedia.movil.datos.Pedido
 import com.pedia.movil.datos.Producto
@@ -78,9 +81,69 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
 
     private val api get() = ajustes.api()
 
-    // La carta se vuelve a pedir a PedIA con cada cliente: así un producto que se
-    // marca como agotado en el TPV desaparece del kiosko enseguida.
+    // La carta se vuelve a pedir a PedIA con cada cliente (y cada minuto, ver MainActivity): así un producto que se
+    // marca como agotado o de baja en el TPV sale en gris en el kiosko enseguida.
     fun recargarCarta() = Cartas.cargarKiosco(ajustes)
+
+    fun urlFoto(ruta: String?) = api.urlFoto(ruta)
+
+    // ---------- Ofertas ----------
+
+    val ofertas get() = carta?.ofertas.orEmpty()
+
+    /** Cómo va cada oferta con lo que hay en el pedido. */
+    fun estadosOfertas(): List<EstadoOferta> = ofertas.map { it.evaluar(lineas) }
+
+    private fun regalosEnPedido(oferta: Long) = lineas.filter { it.regaloDe == oferta }.sumOf { it.cantidad }
+
+    /** Oferta cumplida cuyo regalo hay que elegir (tiene pasos) y aún no está en el pedido. */
+    fun regaloPorElegir(): Oferta? =
+        estadosOfertas().firstOrNull { it.oferta.regalo?.seElige == true && regalosEnPedido(it.oferta.id) < it.regalos }?.oferta
+
+    fun anadirRegalo(oferta: Oferta, linea: LineaCarrito) {
+        lineas.anadir(linea.copy(cantidad = 1, regaloDe = oferta.id))
+        ajustarRegalos()
+    }
+
+    /** Si el pedido deja de cumplir una oferta (o la cumple menos veces), sobran regalos: se quitan. */
+    private fun ajustarRegalos() {
+        val permitidos = estadosOfertas().associate { it.oferta.id to it.regalos }
+        lineas.filter { it.regaloDe != null }.map { it.regaloDe!! }.distinct().forEach { id ->
+            var sobran = regalosEnPedido(id) - (permitidos[id] ?: 0)
+            while (sobran > 0) {
+                val ultima = lineas.lastOrNull { it.regaloDe == id } ?: break
+                lineas.cambiarCantidad(ultima.clave, -1)
+                sobran--
+            }
+        }
+    }
+
+    /**
+     * PedIA ha dicho al pedir que algo ya no se puede pedir (de baja o fuera de este canal): se vuelve a leer la carta y
+     * se quita del pedido lo que ya no está disponible. Devuelve cuántas líneas se han quitado.
+     */
+    private suspend fun quitarNoDisponibles(): Int {
+        val fresca = Cartas.recargarKiosco(ajustes) ?: return 0
+        val porId = fresca.productos.associateBy { it.id }
+        val fuera = lineas.filter { l ->
+            val p = porId[l.producto.id]
+            val opcionAgotada = p?.grupos?.flatMap { it.opciones }?.any { it.agotada && it.id in l.selecciones } == true
+            if (l.regaloDe != null) (p != null && !p.estaDisponible) else (p == null || !p.estaDisponible || opcionAgotada)
+        }
+        lineas.removeAll(fuera)
+        ajustarRegalos()
+        return fuera.size
+    }
+
+    /** Tras un error al crear el pedido: si es un «no disponible», se quita y se vuelve a «Revisa tu pedido» con el aviso. */
+    private suspend fun trasErrorAlPedir(e: Exception): Boolean {
+        if (e !is ErrorPedia || !e.productoNoDisponible) return false
+        val quitadas = quitarNoDisponibles()
+        val motivo = e.mensajeUsuario().trimEnd().let { if (it.endsWith(".") || it.endsWith("!")) it else "$it." }
+        errorEnvio = motivo + if (quitadas > 0) " Lo hemos quitado de tu pedido." else ""
+        paso = if (lineas.isEmpty()) PasoKiosco.CARTA else PasoKiosco.RESUMEN
+        return true
+    }
 
     fun empezar(llevar: Boolean) {
         paraLlevar = llevar
@@ -98,6 +161,7 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
 
     fun anadir(linea: LineaCarrito) {
         lineas.anadir(linea)
+        ajustarRegalos()
         avisoAnadido = (if (linea.cantidad > 1) "${linea.cantidad} × " else "") + linea.producto.nombre + " agregado a tu pedido"
         avisoId++
     }
@@ -117,7 +181,11 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
         paraLlevar = llevar
     }
 
-    fun editarLinea(clave: String, nueva: LineaCarrito) = lineas.sustituir(clave, nueva)
+    fun editarLinea(clave: String, nueva: LineaCarrito) {
+        val vieja = lineas.firstOrNull { it.clave == clave }
+        lineas.sustituir(clave, nueva.copy(regaloDe = vieja?.regaloDe))
+        ajustarRegalos()
+    }
 
     /**
      * "¿Te apetece algo más?": productos disponibles que no están ya en el pedido, primero los
@@ -150,6 +218,7 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
 
     fun cambiarCantidad(clave: String, delta: Int) {
         lineas.cambiarCantidad(clave, delta)
+        ajustarRegalos()
         if (lineas.isEmpty() && paso == PasoKiosco.RESUMEN) paso = PasoKiosco.CARTA
     }
 
@@ -207,8 +276,10 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
                 paso = PasoKiosco.CONFIRMADO
                 imprimir()
             } catch (e: Exception) {
-                errorEnvio = e.mensajeUsuario()
-                paso = PasoKiosco.RESUMEN
+                if (!trasErrorAlPedir(e)) {
+                    errorEnvio = e.mensajeUsuario()
+                    paso = PasoKiosco.RESUMEN
+                }
             }
         }
     }
@@ -282,7 +353,7 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
                 paso = PasoKiosco.CONFIRMADO
                 imprimir()
             } catch (e: Exception) {
-                errorPago = e.mensajeUsuario()
+                if (!trasErrorAlPedir(e)) errorPago = e.mensajeUsuario()
             } finally {
                 trabajando = false
             }
@@ -304,7 +375,7 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
                 paso = destino
                 vigilarPago()
             } catch (e: Exception) {
-                errorPago = e.mensajeUsuario()
+                if (!trasErrorAlPedir(e)) errorPago = e.mensajeUsuario()
             } finally {
                 trabajando = false
             }

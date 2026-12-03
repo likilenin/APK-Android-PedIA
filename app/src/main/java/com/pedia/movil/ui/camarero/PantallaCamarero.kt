@@ -159,12 +159,11 @@ fun PantallaCamarero(ajustes: Ajustes, alAbrirAjustes: () -> Unit, alCambiarModo
         }
     }
 
-    // Al salir del modo camarero, la próxima vez vuelve a preguntar quién es.
-    val salirDelModo = { vm.cerrarSesion(); alCambiarModo() }
+    // El camarero elegido se recuerda hasta que se cierre la app o se cambie desde ella (también al cambiar de modo y volver).
     val mesa = vm.mesaAbierta
     when {
-        vm.eligiendoCamarero -> PantallaElegirCamarero(vm, ajustes, alAbrirAjustes, salirDelModo)
-        mesa == null -> PantallaMesas(vm, ajustes, avisos, alAbrirAjustes, salirDelModo)
+        vm.eligiendoCamarero -> PantallaElegirCamarero(vm, ajustes, alAbrirAjustes, alCambiarModo)
+        mesa == null -> PantallaMesas(vm, ajustes, avisos, alAbrirAjustes, alCambiarModo)
         else -> PantallaComanda(vm, ajustes, mesa, avisos)
     }
 }
@@ -618,7 +617,7 @@ private fun CartaRapida(vm: CamareroVM, ajustes: Ajustes, modifier: Modifier) {
                                 color = if (disponible) FondoOscuro else Color.Gray,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(if (disponible) euros(producto.precio) else "Agotado", color = if (disponible) AzulPedia else Color.Gray, fontWeight = FontWeight.Bold)
+                            Text(if (disponible) euros(producto.precio) else producto.textoNoDisponible, color = if (disponible) AzulPedia else Color.Gray, fontWeight = FontWeight.Bold)
                         }
                         if (cuenta > 0) {
                             Box(

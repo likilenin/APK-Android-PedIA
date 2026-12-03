@@ -32,7 +32,11 @@ import com.pedia.movil.datos.Modo
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import com.pedia.movil.ui.DialogoElegirLocal
+import com.pedia.movil.ui.PantallaEmparejar
 import com.pedia.movil.ui.PantallaActualizacion
 import com.pedia.movil.ui.PantallaAjustes
 import com.pedia.movil.ui.PantallaInicio
@@ -113,12 +117,36 @@ private fun AppPedia(ajustes: Ajustes, modoKiosco: (activo: Boolean, fijar: Bool
     // las cartas. Al volver a la app se vuelven a pedir las cartas, o se sigue buscando si no había conexión.
     val contexto = LocalContext.current
     LaunchedEffect(Unit) { Conexion.arrancar(contexto, ajustes) }
+    // Y cada minuto, mientras la app está a la vista: una baja o un alta en PedIA se ve sin cerrar la app.
+    val ciclo = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        ciclo.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(60_000)
+                if (Conexion.estado is EstadoConexion.Conectado) Cartas.cargarTodas(ajustes)
+            }
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         when (Conexion.estado) {
             is EstadoConexion.Conectado -> Cartas.cargarTodas(ajustes)
             is EstadoConexion.Sin -> Conexion.arrancar(contexto, ajustes)
             else -> Unit
         }
+    }
+
+    // PedIA exige emparejar este dispositivo: hasta escribir el código de 8 cifras no se entra en ningún modo
+    // (la actualización y los ajustes sí se pueden abrir).
+    val pedirCodigo = Conexion.estado as? EstadoConexion.NecesitaCodigo
+    if (pedirCodigo != null && pantalla != Pantalla.ACTUALIZACION && pantalla != Pantalla.AJUSTES) {
+        PantallaEmparejar(
+            estado = pedirCodigo,
+            alEnviar = { Conexion.enviarCodigo(pedirCodigo.local, it, ajustes) },
+            alUsarToken = { Conexion.usarToken(pedirCodigo.local, it, ajustes) },
+            alBuscarDeNuevo = { Conexion.arrancar(contexto, ajustes) },
+            alAbrirAjustes = { abrirAjustesDesde(Pantalla.INICIO) },
+        )
+        return
     }
 
     when (pantalla) {
