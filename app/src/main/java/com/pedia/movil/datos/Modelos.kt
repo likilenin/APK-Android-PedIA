@@ -11,9 +11,9 @@ data class Categoria(
     val id: Long,
     val nombre: String,
     val orden: Int = 0,
-    val activo: Int = 1,
+    @Serializable(with = IntFlexible::class) val activo: Int = 1,
     /** 1 si la familia está de baja temporal: sus productos vienen con de_baja = 1. */
-    @SerialName("de_baja") val deBaja: Int = 0,
+    @SerialName("de_baja") @Serializable(with = IntFlexible::class) val deBaja: Int = 0,
 )
 
 @Serializable
@@ -24,9 +24,9 @@ data class Producto(
     val descripcion: String? = null,
     val precio: Long,
     @SerialName("foto_path") val fotoPath: String? = null,
-    val disponible: Int = 1,
+    @Serializable(with = IntFlexible::class) val disponible: Int = 1,
     /** 1 si está de baja temporal en PedIA (él o su familia): se enseña en gris, «No disponible hoy». */
-    @SerialName("de_baja") val deBaja: Int = 0,
+    @SerialName("de_baja") @Serializable(with = IntFlexible::class) val deBaja: Int = 0,
     val orden: Int = 0,
     val opciones: List<String> = emptyList(),
     /** Menús: grupos de opciones que hay que elegir al pedirlo ("Bebida", "Patatas"...). */
@@ -36,7 +36,7 @@ data class Producto(
     /** Claves de los alérgenos que contiene (los 14 de la UE). */
     val alergenos: List<String> = emptyList(),
     /** 1 = el dueño ha revisado los alérgenos de este producto; 0 = lo cargado es, como mucho, un borrador. */
-    @SerialName("alergenos_revisados") val alergenosRevisados: Int = 0,
+    @SerialName("alergenos_revisados") @Serializable(with = IntFlexible::class) val alergenosRevisados: Int = 0,
     /** Extras con suplemento que se pueden añadir ("extra de bacón +1,40 €"), de su grupo «Ingredientes extra» o de su familia. */
     @SerialName("extras_disponibles") val extrasDisponibles: List<ExtraProducto> = emptyList(),
     /** Nombres propios y orden de los pasos fijos del carrusel de pedido (los configura el dueño en PedIA). */
@@ -92,7 +92,7 @@ fun textoExtra(texto: String, veces: Int): String {
 data class GrupoProducto(
     val id: Long,
     val nombre: String,
-    val obligatorio: Boolean = true,
+    @Serializable(with = BoolFlexible::class) val obligatorio: Boolean = true,
     @SerialName("max_selecciones") val maxSelecciones: Int = 1,
     val opciones: List<OpcionGrupo> = emptyList(),
     @SerialName("solo_si") val soloSi: SoloSi? = null,
@@ -104,7 +104,7 @@ data class OpcionGrupo(
     val texto: String,
     /** Céntimos que suma al precio del menú (puede ser 0). */
     val suplemento: Long = 0,
-    val agotada: Boolean = false,
+    @Serializable(with = BoolFlexible::class) val agotada: Boolean = false,
     /** Producto de la carta al que corresponde la opción, si está enlazado en PedIA. */
     @SerialName("producto_id") val productoId: Long? = null,
 )
@@ -132,7 +132,7 @@ data class Pedido(
     @SerialName("numero_dia") val numeroDia: Int? = null,
     @SerialName("created_at") val creadoEn: String = "",
     /** 1 si PedIA tiene la comanda retenida hasta que se cobre. */
-    @SerialName("cocina_retenida") val cocinaRetenida: Int = 0,
+    @SerialName("cocina_retenida") @Serializable(with = IntFlexible::class) val cocinaRetenida: Int = 0,
     val impresion: ImpresionPedido? = null,
     val items: List<ItemPedido> = emptyList(),
     /** Camarero que cogió la comanda (lista de Ajustes > Personal de PedIA); null si no tiene. */
@@ -148,7 +148,7 @@ data class Pedido(
 data class Camarero(
     val id: Long,
     val nombre: String,
-    val activo: Int = 1,
+    @Serializable(with = IntFlexible::class) val activo: Int = 1,
 )
 
 /** Respuesta de GET /api/pedidos/:id/ticket de PedIA (cuando lo tenga). */

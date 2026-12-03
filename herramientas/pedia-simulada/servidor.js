@@ -106,9 +106,9 @@ const config = [
 
 // Camareros del local (Ajustes > Personal en PedIA). SIN_CAMAREROS=1 simula una PedIA sin lista (o sin esa función).
 const camareros = process.env.SIN_CAMAREROS ? [] : [
-  { id: 1, nombre: 'Ana', activo: 1 },
-  { id: 2, nombre: 'Luis', activo: 1 },
-  { id: 3, nombre: 'Marta', activo: 1 },
+  { id: 1, nombre: 'Ana', activo: true },
+  { id: 2, nombre: 'Luis', activo: true },
+  { id: 3, nombre: 'Marta', activo: true },
 ];
 let codigoVivo = null;
 const dispositivos = [];
