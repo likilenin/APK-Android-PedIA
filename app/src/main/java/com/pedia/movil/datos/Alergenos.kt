@@ -32,13 +32,9 @@ fun textoSin(ingrediente: String) = "sin ${ingrediente.trim().lowercase()}"
 fun claveTexto(texto: String) =
     Normalizer.normalize(texto, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("\\s+"), " ").trim()
 
-/**
- * Lo que se puede quitar de un producto: sus ingredientes menos uno que se llame igual que el propio producto
- * (a veces la carta trae «Hamburguesa de pollo» como primer ingrediente de la «Hamburguesa de pollo»: quitar el
- * producto entero no es quitar un ingrediente). Igual que en PedIA.
- */
+/** Lo que se puede quitar de un producto: TODOS sus ingredientes (como PedIA: una «Pizza Pollo» lleva pollo y se puede quitar). */
 val Producto.ingredientesQuitables: List<String>
-    get() = ingredientes.filter { claveTexto(it) != claveTexto(nombre) }
+    get() = ingredientes
 
 /** Un producto (o una opción de menú que es un producto de la carta) con lo que lleva. */
 class ParteAlergenos(val nombre: String, val ingredientes: List<String>, val alergenos: List<Alergeno>)

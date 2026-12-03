@@ -79,6 +79,17 @@ productos.push(P(3, 'Refresco de regalo', 0, { canal_kiosco: 0, canal_barra: 0, 
 const ID_REGALO = productos[productos.length - 1].id;
 for (const p of productos) if (!p.grupos) p.grupos = [];
 
+// CARTA_REAL=<carpeta>: usa una carta copiada de una PedIA de verdad (cat-barra.json y prod-barra.json, sacados con
+//   GET /api/categorias y /api/productos): así se prueba el carrusel con productos reales sin mandar pedidos a esa PedIA.
+if (process.env.CARTA_REAL) {
+  const leer = (f) => JSON.parse(fs.readFileSync(path.join(process.env.CARTA_REAL, f), 'utf8'));
+  categorias.length = 0;
+  categorias.push(...leer('cat-barra.json'));
+  productos.length = 0;
+  productos.push(...leer('prod-barra.json'));
+  for (const p of productos) if (!p.grupos) p.grupos = [];
+}
+
 // Bajas temporales (PedIA: dar de baja un producto o una familia para hoy). Se cambian con
 //   curl "http://localhost:4100/simular-baja?producto=4&baja=1"   o   ?familia=2&baja=1   (baja=0 para volver a darlo de alta)
 const bajasProductos = new Set();
@@ -153,8 +164,8 @@ const linea = (it) => {
   return { id: siguienteItem++, producto_id: prod.id, cantidad: it.cantidad || 1, precio_unitario: precio, notas, producto_nombre: prod.nombre, producto_iva_porcentaje: null };
 };
 
-// Un pedido de ejemplo ya abierto en la mesa 3, hace 25 minutos.
-pedidos.push(completar({
+// Un pedido de ejemplo ya abierto en la mesa 3, hace 25 minutos (no con una carta real: sus productos no existen ahí).
+if (!process.env.CARTA_REAL) pedidos.push(completar({
   id: siguientePedido, numero_dia: siguientePedido++, tipo: 'mesa', mesa_numero: '3', estado: 'en_preparacion', estado_pago: 'pendiente',
   camarero_id: camareros.length ? 1 : null, notas: camareros.length ? null : 'Camarero: Ana', created_at: new Date(Date.now() - 25 * 60000).toISOString().slice(0, 19).replace('T', ' '),
   items: [linea({ producto_id: 1, cantidad: 2 }), linea({ producto_id: 7, cantidad: 2 })],

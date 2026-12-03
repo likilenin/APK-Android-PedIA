@@ -13,6 +13,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,12 +81,30 @@ fun TemaPedia(contenido: @Composable () -> Unit) {
  */
 @Composable
 fun VentanaCompleta(alCerrar: () -> Unit, contenido: @Composable () -> Unit) {
-    val densidad = LocalDensity.current
-    Dialog(onDismissRequest = alCerrar, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        CompositionLocalProvider(LocalDensity provides densidad) {
-            Box(Modifier.fillMaxSize().background(Crema).windowInsetsPadding(WindowInsets.safeDrawing)) { contenido() }
-        }
+    // No es una ventana de Android aparte (un Dialog): en algunos móviles no se le descuentan las barras del sistema y los
+    // botones de abajo quedaban tapados por la barra de navegación. Se pinta en la capa de encima de la propia pantalla
+    // (CapasPedia, en MainActivity), que ya deja libres las barras como el resto de la app.
+    val clave = remember { Any() }
+    val actual by rememberUpdatedState(contenido)
+    val cerrar by rememberUpdatedState(alCerrar)
+    DisposableEffect(clave) {
+        CapasPedia.capas.add(clave to @Composable {
+            BackHandler { cerrar() }
+            Box(Modifier.fillMaxSize().background(Crema)) { actual() }
+        })
+        onDispose { CapasPedia.capas.removeAll { it.first === clave } }
     }
+}
+
+/** Lo que se pinta a pantalla completa encima de todo (ver VentanaCompleta). */
+object CapasPedia {
+    val capas = mutableStateListOf<Pair<Any, @Composable () -> Unit>>()
+}
+
+/** Se pone al final del contenido de la pantalla: pinta encima las capas abiertas, la última arriba. */
+@Composable
+fun CapasEncima() {
+    CapasPedia.capas.forEach { (clave, capa) -> key(clave) { capa() } }
 }
 
 /**

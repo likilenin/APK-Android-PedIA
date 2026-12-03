@@ -538,6 +538,7 @@ fun ResumenKiosco(vm: KioscoVM, ajustes: Ajustes) {
                     producto = regaloProducto,
                     carta = carta,
                     api = api,
+                    conSinCambios = false,
                     alTerminar = { principal, _ -> vm.anadirRegalo(oferta, principal); regaloAbierto = null },
                     alCerrar = { regaloAbierto = null },
                 )

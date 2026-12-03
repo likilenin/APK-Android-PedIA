@@ -61,7 +61,12 @@ data class Producto(
 }
 
 @Serializable
-data class ExtraProducto(val texto: String, val suplemento: Long = 0)
+data class ExtraProducto(
+    val texto: String,
+    val suplemento: Long = 0,
+    /** Es el extra de uno de los ingredientes del producto: se pide en el paso de ingredientes («Sin» / «Extra»). */
+    @Serializable(with = BoolFlexible::class) val ingrediente: Boolean = false,
+)
 
 /** Los pasos fijos del carrusel de un producto: nombre propio de cada uno y orden de todos los pasos ("#" = el siguiente grupo). */
 @Serializable
@@ -107,6 +112,8 @@ data class OpcionGrupo(
     @Serializable(with = BoolFlexible::class) val agotada: Boolean = false,
     /** Producto de la carta al que corresponde la opción, si está enlazado en PedIA. */
     @SerialName("producto_id") val productoId: Long? = null,
+    /** Ingredientes de esa opción (si es un producto de la carta): se pueden quitar al elegirla. */
+    val ingredientes: List<String> = emptyList(),
 )
 
 @Serializable
@@ -228,14 +235,16 @@ data class LineaCarrito(
 ) {
     /** Se puede abrir su carrusel para cambiar lo elegido, quitar ingredientes o añadir extras. */
     val editable get() = producto.tieneAsistente
-    private val opcionesElegidas get() = producto.grupos.flatMap { it.opciones }.filter { it.id in selecciones }
-    val suplemento get() = opcionesElegidas.sumOf { it.suplemento }
+    private val porId get() = producto.grupos.flatMap { it.opciones }.associateBy { it.id }
+    /** Lo elegido del menú; una opción pedida varias veces viene repetida en [selecciones] (2 de jamón). */
+    private val opcionesElegidas get() = selecciones.distinct().mapNotNull { porId[it] }
+    val suplemento get() = selecciones.sumOf { porId[it]?.suplemento ?: 0L }
     private val suplementoExtras
         get() = extras.entries.sumOf { (texto, veces) -> (producto.extrasDisponibles.firstOrNull { it.texto == texto }?.suplemento ?: 0L) * veces }
     val precioUnidad get() = if (regaloDe != null) 0L else producto.precio + suplemento + suplementoExtras
     /** Lo elegido del menú, los extras y las notas, para enseñarlo en pantalla ("Cocacola, sin queso, extra bacón"). */
     val detalle
-        get() = (opcionesElegidas.map { it.texto } + extras.map { (t, n) -> textoExtra(t, n) } + listOfNotNull(notas.ifBlank { null }))
+        get() = (opcionesElegidas.map { o -> selecciones.count { it == o.id }.let { n -> if (n > 1) "${o.texto} x$n" else o.texto } } + extras.map { (t, n) -> textoExtra(t, n) } + listOfNotNull(notas.ifBlank { null }))
             .joinToString(", ")
     val clave get() = "${regaloDe ?: ""}|${producto.id}|${selecciones.sorted().joinToString(",")}|$notas|${extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}x${it.value}" }}"
     val subtotal get() = precioUnidad * cantidad

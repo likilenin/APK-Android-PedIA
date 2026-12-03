@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import com.pedia.movil.ui.CapasEncima
 import com.pedia.movil.ui.DialogoElegirLocal
 import com.pedia.movil.ui.PantallaEmparejar
 import com.pedia.movil.ui.PantallaActualizacion
@@ -60,6 +61,8 @@ class MainActivity : ComponentActivity() {
                 // margen justo para que nada quede tapado (ni la barra de estado ni la de gestos).
                 Box(Modifier.fillMaxSize().background(FondoOscuro).windowInsetsPadding(WindowInsets.safeDrawing)) {
                     AppPedia(ajustes, ::modoKiosco)
+                    // Carruseles y demás pantallas completas que se abren encima (VentanaCompleta).
+                    CapasEncima()
                 }
             }
         }
