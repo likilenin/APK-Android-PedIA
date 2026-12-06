@@ -99,6 +99,7 @@ fun PantallaAjustes(
     var listaBluetooth by remember { mutableStateOf<List<ImpresoraBluetooth>?>(null) }
     var inactividad by remember { mutableStateOf(ajustes.kioscoInactividadSeg.toString()) }
     var fijar by remember { mutableStateOf(ajustes.kioscoFijarPantalla) }
+    var salvapantallas by remember { mutableStateOf(ajustes.kioscoSalvapantallas) }
     var nuevoPin by remember { mutableStateOf("") }
     var repo by remember { mutableStateOf(ajustes.repoActualizaciones) }
 
@@ -139,6 +140,7 @@ fun PantallaAjustes(
         ajustes.pagoCaja = pagoCaja
         inactividad.toIntOrNull()?.let { ajustes.kioscoInactividadSeg = it.coerceIn(15, 600) }
         ajustes.kioscoFijarPantalla = fijar
+        ajustes.kioscoSalvapantallas = salvapantallas
         if (nuevoPin.length >= 4) ajustes.pin = nuevoPin
         ajustes.repoActualizaciones = repo
     }
@@ -393,6 +395,14 @@ fun PantallaAjustes(
                             "al entrar en el kiosko Android muestra un aviso («App is pinned») que hay que aceptar.",
                         fijar,
                     ) { fijar = it }
+                    HorizontalDivider()
+                    FilaInterruptor(
+                        "Salvapantallas",
+                        "Con la pantalla de inicio sin tocar un rato, el kiosko enseña a pantalla completa las imágenes y ofertas " +
+                            "que manda PedIA (Ajustes > Kiosko > Salvapantallas en PedIA). Al tocar, vuelve al inicio.",
+                        salvapantallas,
+                    ) { salvapantallas = it }
+                    InfoSalvapantallas(ajustes)
                 }
 
                 Seccion("Seguridad") {

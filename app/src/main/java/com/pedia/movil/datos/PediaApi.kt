@@ -139,14 +139,17 @@ class PediaApi(
     suspend fun productos(canal: String? = null): List<Producto> =
         json.decodeFromString(peticion("GET", "/api/productos" + consultaCarta(canal)))
 
-    /** Ofertas del kiosko (campo «ofertas» de la carta del canal). Vacía si no hay o si PedIA aún no las tiene. */
-    suspend fun ofertasKiosco(): List<Oferta> = try {
-        json.parseToJsonElement(peticion("GET", "/api/canales/kiosco/carta")).jsonObject["ofertas"]
-            ?.let { json.decodeFromJsonElement<List<Oferta>>(it) }
-            .orEmpty()
-            .filter { it.vigente() }
+    /**
+     * Lo propio del kiosko en la carta de su canal (GET /api/canales/kiosco/carta): las ofertas activas y el salvapantallas.
+     * Sin nada (o con una PedIA que aún no lo tiene), vacío.
+     */
+    suspend fun canalKiosco(): Pair<List<Oferta>, Salvapantallas?> = try {
+        val cuerpo = json.parseToJsonElement(peticion("GET", "/api/canales/kiosco/carta")).jsonObject
+        val ofertas = cuerpo["ofertas"]?.let { runCatching { json.decodeFromJsonElement<List<Oferta>>(it) }.getOrNull() }.orEmpty().filter { it.vigente() }
+        val salvapantallas = cuerpo["salvapantallas"]?.let { runCatching { json.decodeFromJsonElement<Salvapantallas>(it) }.getOrNull() }
+        ofertas to salvapantallas
     } catch (e: ErrorPedia) {
-        if (e.codigoHttp == 404) emptyList() else throw e
+        if (e.codigoHttp == 404) emptyList<Oferta>() to null else throw e
     }
 
     suspend fun configuracion(): Map<String, String> =
@@ -157,7 +160,7 @@ class PediaApi(
         val cats = async { categorias(canal) }
         val prods = async { productos(canal) }
         val config = async { runCatching { configuracion() }.getOrDefault(emptyMap()) }
-        val ofertas = async { if (canal == Cartas.CANAL_KIOSCO) runCatching { ofertasKiosco() }.getOrDefault(emptyList()) else emptyList() }
+        val delKiosco = async { if (canal == Cartas.CANAL_KIOSCO) runCatching { canalKiosco() }.getOrDefault(emptyList<Oferta>() to null) else emptyList<Oferta>() to null }
 
         val activas = cats.await().filter { it.activo == 1 || it.deBaja == 1 }.sortedWith(compareBy({ it.orden }, { it.id }))
         val idsActivas = activas.map { it.id }.toSet()
@@ -173,7 +176,8 @@ class PediaApi(
             nombreLocal = cfg["local_nombre"]?.takeIf { it.isNotBlank() } ?: "PedIA",
             zonas = zonasDeMesas(cfg),
             ivaGeneral = cfg["iva_porcentaje"]?.replace(',', '.')?.toDoubleOrNull() ?: 10.0,
-            ofertas = ofertas.await(),
+            ofertas = delKiosco.await().first,
+            salvapantallas = delKiosco.await().second,
         )
     }
 

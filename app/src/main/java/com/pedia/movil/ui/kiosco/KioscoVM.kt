@@ -38,6 +38,9 @@ enum class EstadoImpresion { SIN_IMPRESORA, IMPRIMIENDO, IMPRESO, ERROR }
 
 private const val MS_SONDEO_PAGO = 2500L
 
+/** La familia «Ofertas» del kiosko (no es una familia de PedIA: son las ofertas activas). */
+const val CATEGORIA_OFERTAS = -100L
+
 class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : ViewModel() {
     /** La carta del canal «kiosco» de PedIA (ya cargada al arrancar la app; ver Cartas). */
     val carta get() = Cartas.kiosco.carta
@@ -149,7 +152,8 @@ class KioscoVM(private val ajustes: Ajustes, private val contexto: Context) : Vi
         paraLlevar = llevar
         lineas.clear()
         errorEnvio = null
-        categoria = carta?.categorias?.firstOrNull()?.id
+        // Con ofertas activas se empieza por la familia «Ofertas» (la primera de la columna).
+        categoria = if (carta?.ofertas.isNullOrEmpty()) carta?.categorias?.firstOrNull()?.id else CATEGORIA_OFERTAS
         paso = PasoKiosco.CARTA
         recargarCarta()
     }

@@ -191,6 +191,8 @@ data class Carta(
     val ivaGeneral: Double = 10.0,
     /** Ofertas del kiosko (solo en la carta del kiosko). */
     val ofertas: List<Oferta> = emptyList(),
+    /** Salvapantallas del kiosko, tal como lo manda PedIA (solo en la carta del kiosko). */
+    val salvapantallas: Salvapantallas? = null,
 ) {
     fun productosDe(categoriaId: Long?) = productos.filter { it.categoriaId == categoriaId }
 

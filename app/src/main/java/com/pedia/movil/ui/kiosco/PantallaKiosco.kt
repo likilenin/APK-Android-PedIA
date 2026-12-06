@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pedia.movil.R
 import com.pedia.movil.datos.Ajustes
+import com.pedia.movil.datos.imagenesSalvapantallas
 import com.pedia.movil.ui.AzulPedia
 import com.pedia.movil.ui.DialogoPin
 import com.pedia.movil.ui.FondoOscuro
@@ -95,6 +96,21 @@ fun PantallaKiosco(ajustes: Ajustes, alAbrirAjustes: () -> Unit, alCambiarModo: 
     var sigueAhi by remember { mutableStateOf(false) }
     var pedirPin by remember { mutableStateOf(false) }
     var menuAdmin by remember { mutableStateOf(false) }
+
+    // Salvapantallas: en la pantalla de inicio (sin cliente pidiendo), tras un rato sin tocar, las imágenes que manda PedIA.
+    var salvapantallas by remember { mutableStateOf(false) }
+    val configSalva = vm.carta?.salvapantallas
+    val imagenesSalva = vm.carta?.imagenesSalvapantallas().orEmpty()
+    val salvaActivo = ajustes.kioscoSalvapantallas && configSalva?.activo == true && imagenesSalva.isNotEmpty()
+    LaunchedEffect(vm.paso, salvaActivo, ultimoToque, pedirPin, menuAdmin) {
+        if (!salvaActivo || vm.paso != PasoKiosco.BIENVENIDA || pedirPin || menuAdmin) {
+            salvapantallas = false
+            return@LaunchedEffect
+        }
+        val espera = configSalva!!.esperaSegundos.coerceIn(10, 3600) * 1000L
+        delay((espera - (System.currentTimeMillis() - ultimoToque)).coerceAtLeast(0))
+        salvapantallas = true
+    }
 
     // Al abrir la app (o volver a ella) se pide de nuevo la carta a PedIA. Con un cliente pidiendo no se toca:
     // se recarga igualmente al empezar el siguiente pedido.
@@ -150,6 +166,14 @@ fun PantallaKiosco(ajustes: Ajustes, alAbrirAjustes: () -> Unit, alCambiarModo: 
         }
         Procesando(visible = vm.paso == PasoKiosco.ENVIANDO || (vm.paso == PasoKiosco.PAGO && vm.trabajando))
         Destello(vm.destello)
+        // Encima de todo; al tocar se vuelve a la pantalla de inicio (el toque no empieza ningún pedido).
+        androidx.compose.animation.AnimatedVisibility(
+            visible = salvapantallas && vm.paso == PasoKiosco.BIENVENIDA,
+            enter = fadeIn(tween(700)),
+            exit = fadeOut(tween(400)),
+        ) {
+            PantallaSalvapantallas(imagenesSalva, configSalva?.transicion ?: "fundido", vm::urlFoto) { salvapantallas = false }
+        }
     }
 
     if (sigueAhi) {

@@ -1,6 +1,11 @@
 package com.pedia.movil.ui.kiosco
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import com.pedia.movil.datos.Carta
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -163,6 +169,102 @@ fun OfertaBienvenida(vm: KioscoVM, modifier: Modifier = Modifier) {
         Surface(color = Color.White, shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
             Box(Modifier.padding(14.dp)) {
                 FilaOferta(oferta, vm.urlFoto(oferta.fotoPath), oferta.texto, cumplida = false, tamanoFoto = if (esMovil()) 64.dp else 84.dp)
+            }
+        }
+    }
+}
+
+/** La familia «Ofertas» en la columna de familias del kiosko (la primera). */
+@Composable
+fun TileOfertas(marcada: Boolean, alPulsar: () -> Unit) {
+    val movil = esMovil()
+    Surface(
+        onClick = alPulsar,
+        color = Color.White,
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(if (marcada) 3.dp else 1.dp, if (marcada) Acento else Color(0xFFE5E7EB)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(if (movil) 64.dp else 84.dp).background(Color(0xFFFFF1E6)), contentAlignment = Alignment.Center) {
+                Text("🎁", fontSize = if (movil) 30.sp else 40.sp)
+            }
+            Text(
+                "Ofertas",
+                fontSize = if (movil) 12.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (marcada) Color.White else Tinta,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth().background(if (marcada) Acento else Color.White).padding(vertical = 6.dp, horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Lo que se ve al elegir la familia «Ofertas»: cada oferta en grande, con su foto, su texto y cómo va con lo que lleva
+ * el pedido, y un botón para ir a los productos con los que se consigue.
+ */
+@Composable
+fun GridOfertas(vm: KioscoVM, carta: Carta, alIrAFamilia: (Long) -> Unit) {
+    val movil = esMovil()
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(if (movil) 240.dp else 320.dp),
+        contentPadding = PaddingValues(if (movil) 12.dp else 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        gridItems(vm.estadosOfertas(), key = { it.oferta.id }) { e ->
+            // Con qué productos se consigue: las familias de la oferta (si son de esta carta) o, por importe, cualquiera.
+            val familias = e.oferta.condicion.familias.mapNotNull { f -> carta.categorias.firstOrNull { it.id == f.id } }
+            Surface(color = Color.White, shape = RoundedCornerShape(20.dp), shadowElevation = 2.dp) {
+                Column {
+                    val url = vm.urlFoto(e.oferta.fotoPath)
+                    Box(Modifier.fillMaxWidth().aspectRatio(1.8f)) {
+                        if (url == null) {
+                            Box(Modifier.fillMaxSize().background(Color(0xFFFFF1E6)), contentAlignment = Alignment.Center) { Text("🎁", fontSize = 64.sp) }
+                        } else {
+                            SubcomposeAsyncImage(
+                                model = url,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                error = { Box(Modifier.fillMaxSize().background(Color(0xFFFFF1E6)), contentAlignment = Alignment.Center) { Text("🎁", fontSize = 64.sp) } },
+                            )
+                        }
+                    }
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(e.oferta.nombre, fontSize = 20.sp, fontWeight = FontWeight.Black, color = Tinta)
+                        e.oferta.texto?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = 15.sp, color = GrisTexto, lineHeight = 19.sp) }
+                        Surface(color = if (e.regalos > 0) FondoRegalo else Color(0xFFF3F4F6), shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                e.mensaje,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (e.regalos > 0) VerdeRegalo else Tinta,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        if (familias.isNotEmpty()) {
+                            familias.forEach { f ->
+                                Button(
+                                    onClick = { alIrAFamilia(f.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Acento),
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                ) { Text("Ver ${f.nombre}", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                            }
+                        } else carta.categorias.firstOrNull()?.let { primera ->
+                            Button(
+                                onClick = { alIrAFamilia(primera.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Acento),
+                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                            ) { Text("Ver la carta", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                }
             }
         }
     }

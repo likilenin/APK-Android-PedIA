@@ -17,6 +17,10 @@ Kotlin + Jetpack Compose. Android 8.0 o superior.
 - Pantalla final con el número de pedido en grande e impresión del ticket del cliente en una
   impresora térmica de red (ESC/POS, puerto 9100, 58 u 80 mm).
 - Si nadie toca la pantalla durante un rato pregunta «¿Sigues ahí?» y vuelve al inicio.
+- Las ofertas activas de PedIA son la primera familia, «Ofertas».
+- Salvapantallas (Ajustes > Modo kiosko > «Salvapantallas», desactivado por defecto): con la
+  bienvenida sin tocar, pasan a pantalla completa las imágenes y ofertas que manda PedIA
+  (campo `salvapantallas` de `GET /api/canales/kiosco/carta`). Al tocar vuelve al inicio.
 - Pantalla completa (sin barras de Android). Opcionalmente fijada (Ajustes > Modo kiosko >
   «Fijar la pantalla», desactivado por defecto) para que los clientes no puedan salir de la app.
 - Menú del encargado (ajustes, salir del kiosko): **engranaje arriba a la izquierda** de la

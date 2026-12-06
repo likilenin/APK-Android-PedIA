@@ -115,6 +115,11 @@ class Ajustes(contexto: Context) {
         set(v) = guardarSiNo("kiosco_fijar_pantalla", v)
 
     /** Segundos sin tocar la pantalla del kiosko antes de preguntar "¿Sigues ahí?". */
+    /** Salvapantallas en este kiosko (las imágenes las manda PedIA): con la pantalla de inicio sin tocar un rato. */
+    var kioscoSalvapantallas: Boolean
+        get() = prefs.getBoolean("kiosco_salvapantallas", false)
+        set(v) = guardarSiNo("kiosco_salvapantallas", v)
+
     var kioscoInactividadSeg: Int
         get() = prefs.getInt("kiosco_inactividad", 60)
         set(v) = guardarEntero("kiosco_inactividad", v)

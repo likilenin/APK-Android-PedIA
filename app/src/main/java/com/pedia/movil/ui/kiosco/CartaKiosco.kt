@@ -104,7 +104,8 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
     val api = remember(ajustes.urlBase) { ajustes.api() }
     var productoAbierto by remember { mutableStateOf<Producto?>(null) }
     var confirmarCancelar by remember { mutableStateOf(false) }
-    val categoria = carta.categorias.firstOrNull { it.id == vm.categoria } ?: carta.categorias.firstOrNull()
+    val enOfertas = vm.ofertas.isNotEmpty() && vm.categoria == CATEGORIA_OFERTAS
+    val categoria = if (enOfertas) null else carta.categorias.firstOrNull { it.id == vm.categoria } ?: carta.categorias.firstOrNull()
     val movil = esMovil()
 
     fun abrir(producto: Producto) {
@@ -115,11 +116,11 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
         Column(Modifier.fillMaxSize()) {
           // Las familias van en una columna a la izquierda: la pantalla del kiosko es alargada y así caben muchas.
           Row(Modifier.weight(1f)) {
-            FranjaCategorias(carta, api, categoria?.id) { vm.categoria = it }
+            FranjaCategorias(carta, api, if (enOfertas) CATEGORIA_OFERTAS else categoria?.id, conOfertas = vm.ofertas.isNotEmpty()) { vm.categoria = it }
             Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    categoria?.nombre.orEmpty(),
+                    if (enOfertas) "Ofertas" else categoria?.nombre.orEmpty(),
                     fontSize = if (movil) 24.sp else 30.sp,
                     fontWeight = FontWeight.Black,
                     color = Tinta,
@@ -127,14 +128,18 @@ fun CartaKiosco(vm: KioscoVM, ajustes: Ajustes) {
                 )
                 EtiquetaLugar(vm.paraLlevar)
             }
-            if (vm.ofertas.isNotEmpty()) FranjaOfertas(vm)
+            if (vm.ofertas.isNotEmpty() && !enOfertas) FranjaOfertas(vm)
             // Al cambiar de categoría, los productos se funden con los nuevos.
             AnimatedContent(
-                targetState = categoria?.id,
+                targetState = if (enOfertas) CATEGORIA_OFERTAS else categoria?.id,
                 transitionSpec = { fadeIn(tween(240, delayMillis = 60)) togetherWith fadeOut(tween(120)) },
                 label = "categoria",
                 modifier = Modifier.weight(1f),
             ) { idCategoria ->
+                if (idCategoria == CATEGORIA_OFERTAS) {
+                    GridOfertas(vm, carta) { vm.categoria = it }
+                    return@AnimatedContent
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(if (movil) 140.dp else 190.dp),
                     contentPadding = PaddingValues(if (movil) 12.dp else 18.dp),
@@ -203,12 +208,12 @@ private fun DialogoCancelar(alConfirmar: () -> Unit, alCancelar: () -> Unit) {
 
 /** Categorías en una franja arriba, cada una con la foto de uno de sus productos (o su dibujo). */
 @Composable
-private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, alElegir: (Long) -> Unit) {
+private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, conOfertas: Boolean, alElegir: (Long) -> Unit) {
     val movil = esMovil()
     val lista = rememberLazyListState()
     // La familia elegida siempre a la vista.
     LaunchedEffect(elegida) {
-        val i = carta.categorias.indexOfFirst { it.id == elegida }
+        val i = if (elegida == CATEGORIA_OFERTAS) 0 else carta.categorias.indexOfFirst { it.id == elegida }.let { if (it >= 0 && conOfertas) it + 1 else it }
         if (i >= 0) lista.animateScrollToItem(maxOf(0, i - 1))
     }
     Surface(color = Color.White, shadowElevation = 3.dp, modifier = Modifier.fillMaxHeight().width(if (movil) 116.dp else 150.dp)) {
@@ -217,6 +222,8 @@ private fun FranjaCategorias(carta: Carta, api: PediaApi, elegida: Long?, alEleg
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Las ofertas activas, como la primera familia.
+            if (conOfertas) item(key = "ofertas") { TileOfertas(marcada = elegida == CATEGORIA_OFERTAS) { alElegir(CATEGORIA_OFERTAS) } }
             items(carta.categorias, key = { it.id }) { cat ->
                 val marcada = cat.id == elegida
                 val conFoto = carta.productosDe(cat.id).firstOrNull { it.fotoPath != null }

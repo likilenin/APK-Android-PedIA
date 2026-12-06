@@ -97,6 +97,22 @@ const bajasFamilias = new Set();
 const deBaja = (p) => bajasProductos.has(p.id) || bajasFamilias.has(p.categoria_id);
 const vistaProducto = (p) => (deBaja(p) ? { ...p, de_baja: 1, disponible: 0 } : { ...p, de_baja: 0 });
 
+// Salvapantallas del kiosko (GET /api/canales/kiosco/carta → salvapantallas). SIN_SALVAPANTALLAS=1 para una PedIA sin él;
+// SALVA_ESPERA=15 para que empiece antes al probar.
+const salvapantallas = {
+  activo: true,
+  espera_segundos: Number(process.env.SALVA_ESPERA) || 45,
+  segundos_por_imagen: 5,
+  transicion: process.env.SALVA_TRANSICION || 'fundido',
+  incluir_ofertas: true,
+  diapositivas: [
+    { id: 1, imagen_path: '/uploads/salvapantallas/1.png', titulo: 'Pizzas recién hechas', texto: 'Del horno a tu mesa en 10 minutos', orden: 1, desde: null, hasta: null, segundos: null },
+    { id: 2, imagen_path: '/uploads/salvapantallas/logo.png', titulo: null, texto: null, orden: 2, desde: null, hasta: null, segundos: 4 },
+    { id: 3, imagen_path: '/uploads/salvapantallas/2.png', titulo: 'Menú infantil', texto: 'Con juguete de regalo', orden: 3, desde: null, hasta: null, segundos: null },
+    { id: 4, imagen_path: '/uploads/salvapantallas/3.png', titulo: 'Caducada', texto: 'No debe salir', orden: 4, desde: '2020-01-01', hasta: '2020-01-31', segundos: null },
+  ],
+};
+
 // Ofertas del kiosko (GET /api/canales/kiosco/carta → ofertas). SIN_OFERTAS=1 para una PedIA sin ofertas.
 const ofertas = process.env.SIN_OFERTAS ? [] : [
   { id: 1, nombre: 'Cortapizzas de regalo', texto: 'Por pedidos de 25 € o más, te llevas un cortapizzas.', foto_path: null, desde: null, hasta: null,
@@ -198,6 +214,13 @@ const servidor = http.createServer((req, res) => {
         return;
       }
       // Como la PedIA nueva: nombre del local e identificador públicos (SALUD_ANTIGUA=1 para la de antes, solo { ok: true }).
+      // Fotos (productos, ofertas y salvapantallas), como /uploads de PedIA: públicas.
+      if (ruta.startsWith('/uploads/')) {
+        const archivo = path.join(CARPETA, 'uploads', ...ruta.slice('/uploads/'.length).split('/').map((p) => path.basename(p)));
+        if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'no hay' });
+        res.writeHead(200, { 'Content-Type': archivo.endsWith('.png') ? 'image/png' : 'image/jpeg' });
+        return fs.createReadStream(archivo).pipe(res);
+      }
       if (ruta === '/api/health') return responder(res, 200, process.env.SALUD_ANTIGUA ? { ok: true } : { ok: true, local_nombre: NOMBRE_LOCAL, pedia_id: process.env.PEDIA_ID || `sim-${PUERTO}` });
       // Emparejado de dispositivos (Ajustes > Red local > Emparejar un dispositivo): código de 8 cifras de un solo uso, 10 minutos,
       // 5 fallos seguidos = 1 minuto de espera. Con EMPAREJADO=1 todo lo que no sea público exige el token que entrega.
@@ -288,7 +311,7 @@ const servidor = http.createServer((req, res) => {
         const lista = (canal ? productos.filter((p) => p[`canal_${canal}`] !== 0) : productos).map(vistaProducto);
         return responder(res, 200, conBajas ? lista : lista.filter((p) => !p.de_baja));
       }
-      if (ruta === '/api/canales/kiosco/carta') return responder(res, 200, { ofertas });
+      if (ruta === '/api/canales/kiosco/carta') return responder(res, 200, { ofertas, ...(process.env.SIN_SALVAPANTALLAS ? {} : { salvapantallas }) });
       if (ruta === '/api/config') return responder(res, 200, config);
       if (ruta === '/api/camareros' && req.method === 'GET') {
         if (process.env.SIN_CAMAREROS_404) return responder(res, 404, { error: 'ruta no simulada' });
