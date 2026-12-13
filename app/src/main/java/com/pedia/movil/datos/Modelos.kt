@@ -14,7 +14,14 @@ data class Categoria(
     @Serializable(with = IntFlexible::class) val activo: Int = 1,
     /** 1 si la familia está de baja temporal: sus productos vienen con de_baja = 1. */
     @SerialName("de_baja") @Serializable(with = IntFlexible::class) val deBaja: Int = 0,
+    /** Color de la ficha en PedIA («#rrggbb» o null). */
+    val color: String? = null,
+    /** Subfamilias (solo se usan en el local), en su orden. */
+    val subfamilias: List<Subfamilia> = emptyList(),
 )
+
+@Serializable
+data class Subfamilia(val id: Long, val nombre: String, val icono: String? = null, val color: String? = null)
 
 @Serializable
 data class Producto(
@@ -41,6 +48,12 @@ data class Producto(
     @SerialName("extras_disponibles") val extrasDisponibles: List<ExtraProducto> = emptyList(),
     /** Nombres propios y orden de los pasos fijos del carrusel de pedido (los configura el dueño en PedIA). */
     @SerialName("titulos_pasos") val titulosPasos: TitulosPasos = TitulosPasos(),
+    @SerialName("subfamilia_id") val subfamiliaId: Long? = null,
+    /** Los productos de una familia con el mismo «grupo_barra» salen juntos en una carpeta. */
+    @SerialName("grupo_barra") val grupoBarra: String? = null,
+    val color: String? = null,
+    /** Artículo de precio libre: se escribe qué es y cuánto cuesta. */
+    @SerialName("precio_libre") @Serializable(with = BoolFlexible::class) val precioLibre: Boolean = false,
 ) {
     val estaDisponible get() = disponible == 1 && deBaja == 0
 
@@ -145,6 +158,8 @@ data class Pedido(
     /** Camarero que cogió la comanda (lista de Ajustes > Personal de PedIA); null si no tiene. */
     @SerialName("camarero_id") val camareroId: Long? = null,
     @SerialName("camarero_nombre") val camareroNombre: String? = null,
+    /** «cumpleanos» en una cuenta de cumpleaños. */
+    val evento: String? = null,
 ) {
     val pagado get() = estadoPago == "pagado"
     val unidades get() = items.sumOf { it.cantidad }
@@ -193,6 +208,13 @@ data class Carta(
     val ofertas: List<Oferta> = emptyList(),
     /** Salvapantallas del kiosko, tal como lo manda PedIA (solo en la carta del kiosko). */
     val salvapantallas: Salvapantallas? = null,
+    /** Lo de «Nuevo pedido» (solo en la carta del local): cargos automáticos, avisadores y mínimo a domicilio. */
+    val cargos: List<Cargo> = emptyList(),
+    val avisadores: Int = 0,
+    val mostrarAvisador: Boolean = true,
+    val pedidoMinimo: Long = 0,
+    /** PedIA acepta desde esta app el cumpleaños y «Llevar en barra» (si no, los descartaría sin avisar). */
+    val aceptaCumple: Boolean = false,
 ) {
     fun productosDe(categoriaId: Long?) = productos.filter { it.categoriaId == categoriaId }
 
@@ -234,6 +256,8 @@ data class LineaCarrito(
     val extras: Map<String, Int> = emptyMap(),
     /** Regalo de una oferta del kiosko (id de la oferta): no se cobra (PedIA lo pone a 0 €) ni cuenta para la oferta. */
     val regaloDe: Long? = null,
+    /** Precio escrito a mano en un artículo de precio libre (su texto va en [notas]). */
+    val precioEscrito: Long? = null,
 ) {
     /** Se puede abrir su carrusel para cambiar lo elegido, quitar ingredientes o añadir extras. */
     val editable get() = producto.tieneAsistente
@@ -243,12 +267,12 @@ data class LineaCarrito(
     val suplemento get() = selecciones.sumOf { porId[it]?.suplemento ?: 0L }
     private val suplementoExtras
         get() = extras.entries.sumOf { (texto, veces) -> (producto.extrasDisponibles.firstOrNull { it.texto == texto }?.suplemento ?: 0L) * veces }
-    val precioUnidad get() = if (regaloDe != null) 0L else producto.precio + suplemento + suplementoExtras
+    val precioUnidad get() = if (regaloDe != null) 0L else precioEscrito ?: (producto.precio + suplemento + suplementoExtras)
     /** Lo elegido del menú, los extras y las notas, para enseñarlo en pantalla ("Cocacola, sin queso, extra bacón"). */
     val detalle
         get() = (opcionesElegidas.map { o -> selecciones.count { it == o.id }.let { n -> if (n > 1) "${o.texto} x$n" else o.texto } } + extras.map { (t, n) -> textoExtra(t, n) } + listOfNotNull(notas.ifBlank { null }))
             .joinToString(", ")
-    val clave get() = "${regaloDe ?: ""}|${producto.id}|${selecciones.sorted().joinToString(",")}|$notas|${extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}x${it.value}" }}"
+    val clave get() = "${regaloDe ?: ""}|${precioEscrito ?: ""}|${producto.id}|${selecciones.sorted().joinToString(",")}|$notas|${extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}x${it.value}" }}"
     val subtotal get() = precioUnidad * cantidad
 }
 

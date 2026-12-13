@@ -69,7 +69,7 @@ class PediaApi(
         private val tipoJson = "application/json; charset=utf-8".toMediaType()
     }
 
-    private suspend fun peticion(metodo: String, ruta: String, cuerpo: JsonObject? = null): String =
+    private suspend fun peticion(metodo: String, ruta: String, cuerpo: JsonObject? = null, claveEnvio: String? = null): String =
         withContext(Dispatchers.IO) {
             val body = when {
                 cuerpo != null -> cuerpo.toString().toRequestBody(tipoJson)
@@ -79,6 +79,8 @@ class PediaApi(
             // Con el token de dispositivos activado en PedIA (Ajustes > Red local), todo lo que no sea de su propio equipo lo lleva.
             val request = Request.Builder().url(urlBase + ruta).method(metodo, body)
                 .apply { if (token.isNotBlank()) header("X-Dispositivo-Token", token.trim()) }
+                // Con la misma clave, repetir un envío tras un corte no crea el pedido dos veces.
+                .apply { if (claveEnvio != null) header("Idempotency-Key", claveEnvio) }
                 .build()
             try {
                 http.newCall(request).execute().use { respuesta ->
@@ -169,6 +171,7 @@ class PediaApi(
             .sortedWith(compareBy({ it.orden }, { it.id }))
         val conProductos = productos.map { it.categoriaId }.toSet()
         val cfg = config.await()
+        val delLocal = canal == Cartas.CANAL_LOCAL
 
         Carta(
             categorias = activas.filter { it.id in conProductos },
@@ -178,6 +181,11 @@ class PediaApi(
             ivaGeneral = cfg["iva_porcentaje"]?.replace(',', '.')?.toDoubleOrNull() ?: 10.0,
             ofertas = delKiosco.await().first,
             salvapantallas = delKiosco.await().second,
+            cargos = if (delLocal) runCatching { cargos() }.getOrDefault(emptyList()) else emptyList(),
+            avisadores = if (delLocal) runCatching { avisadores() }.getOrDefault(0) else 0,
+            mostrarAvisador = cfg["app_mostrar_avisador"] != "no",
+            pedidoMinimo = minimoEnCentimos(cfg["pedido_minimo_domicilio"]),
+            aceptaCumple = delLocal && runCatching { aceptaCumple() }.getOrDefault(false),
         )
     }
 
@@ -258,10 +266,43 @@ class PediaApi(
             peticion("GET", "/api/pedidos?estados=${ESTADOS_ACTIVOS_MESA.joinToString(",")}")
         ).filter { it.tipo == "mesa" }
 
+    /** PedIA lo anuncia en /api/health («app_camarero»: 1) cuando guarda el cumpleaños y «Llevar en barra» de la app. */
+    private suspend fun aceptaCumple(): Boolean =
+        (json.parseToJsonElement(peticion("GET", "/api/health")).jsonObject["app_camarero"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0) >= 1
+
+    suspend fun cargos(): List<Cargo> = json.decodeFromString(peticion("GET", "/api/cargos"))
+
+    /** Cuántos avisadores (zumbadores) tiene el local. */
+    suspend fun avisadores(): Int =
+        json.parseToJsonElement(peticion("GET", "/api/pedidos/avisadores")).jsonObject["cantidad"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+
+    suspend fun clientes(): List<Cliente> = json.decodeFromString(peticion("GET", "/api/clientes"))
+
+    suspend fun cumpleanos(): ConfigCumple = json.decodeFromString(peticion("GET", "/api/cumpleanos"))
+
+    /** La cuenta de un cumpleaños la hace PedIA (no escribe nada). */
+    suspend fun calcularCumpleanos(ninos: Int, adultos: Int, conTarta: Boolean, tramoId: String?, articulos: Map<String, Int>): CalculoCumple {
+        val consulta = listOfNotNull(
+            "ninos=$ninos",
+            "adultos=$adultos",
+            "tarta=${if (conTarta) "pizzeria" else "cliente"}",
+            tramoId?.let { "tramo=$it" },
+            articulos.filterValues { it > 0 }.entries.joinToString(",") { "${it.key}:${it.value}" }.takeIf { it.isNotEmpty() }?.let { "articulos=$it" },
+        ).joinToString("&")
+        return json.decodeFromString(peticion("GET", "/api/cumpleanos/calcular?$consulta"))
+    }
+
+    /** Coste extra en un pedido que ya existe. */
+    suspend fun anadirCosteExtra(pedidoId: Long, concepto: String, importe: Long): Pedido =
+        json.decodeFromString(
+            peticion("POST", "/api/pedidos/$pedidoId/extras", buildJsonObject { put("concepto", concepto); put("importe", importe) })
+        )
+
     private fun lineaJson(linea: LineaCarrito) = buildJsonObject {
         put("producto_id", linea.producto.id)
         put("cantidad", linea.cantidad)
         if (linea.notas.isNotBlank()) put("notas", linea.notas)
+        linea.precioEscrito?.let { put("precio_libre", it) }
         // Menús: PedIA calcula el precio y el texto de la línea a partir de las opciones elegidas.
         if (linea.selecciones.isNotEmpty()) putJsonArray("selecciones") { linea.selecciones.forEach { add(it) } }
         // Extras con suplemento: una vez por cada vez que se piden; PedIA suma el precio y escribe la nota ("doble extra bacón").
@@ -282,6 +323,8 @@ class PediaApi(
         pagoPrevisto: String? = null,
         retenerCocina: Boolean = false,
         camareroId: Long? = null,
+        nuevo: DatosNuevoPedido = DatosNuevoPedido(),
+        claveEnvio: String? = null,
     ): Pedido {
         val cuerpo = buildJsonObject {
             put("tipo", tipo)
@@ -292,8 +335,9 @@ class PediaApi(
             if (camareroId != null) put("camarero_id", camareroId)
             if (!notas.isNullOrBlank()) put("notas", notas)
             putJsonArray("items") { lineas.forEach { add(lineaJson(it)) } }
+            nuevo.ponerEn(this)
         }
-        return json.decodeFromString(peticion("POST", "/api/pedidos", cuerpo))
+        return json.decodeFromString(peticion("POST", "/api/pedidos", cuerpo, claveEnvio))
     }
 
     suspend fun anadirItem(pedidoId: Long, linea: LineaCarrito): Pedido =

@@ -8,8 +8,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pedia.movil.datos.Ajustes
 import com.pedia.movil.datos.Camarero
+import com.pedia.movil.datos.Cargo
 import com.pedia.movil.datos.Carta
 import com.pedia.movil.datos.Cartas
+import com.pedia.movil.datos.CosteExtra
+import com.pedia.movil.datos.Cumple
+import com.pedia.movil.datos.DatosCliente
+import com.pedia.movil.datos.DatosNuevoPedido
+import com.pedia.movil.datos.Destino
 import com.pedia.movil.datos.ErrorPedia
 import com.pedia.movil.datos.ItemPedido
 import com.pedia.movil.datos.LineaCarrito
@@ -21,6 +27,10 @@ import com.pedia.movil.datos.codigoMesa
 import com.pedia.movil.datos.mensajeUsuario
 import com.pedia.movil.datos.sustituir
 import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** La ventana que hay que enseñar antes de poder mandar el pedido. */
+enum class Ventana { CLIENTE, AVISADOR, CUMPLE, MINIMO, MESA_OCUPADA }
 
 class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     /** La carta del local (canal «barra» de PedIA), ya cargada al arrancar la app; ver Cartas. */
@@ -28,8 +38,17 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     val errorCarta get() = Cartas.local.error
 
     /** Pedido abierto de cada mesa ocupada (el más reciente, como hace PedIA). */
-    var pedidosPorMesa by mutableStateOf<Map<String, Pedido>>(emptyMap())
-        private set
+    /** Todos los pedidos vivos de cada mesa, del más antiguo al más reciente. */
+    private var pedidosDeCadaMesa by mutableStateOf<Map<String, List<Pedido>>>(emptyMap())
+
+    /** El que se ha elegido ver en la mesa abierta cuando tiene varios (null: el más reciente). */
+    var pedidoElegido by mutableStateOf<Long?>(null)
+
+    /** El pedido que se enseña de cada mesa. */
+    val pedidosPorMesa: Map<String, Pedido>
+        get() = pedidosDeCadaMesa.mapValues { (mesa, pedidos) -> pedidos.firstOrNull { mesa == mesaAbierta && it.id == pedidoElegido } ?: pedidos.last() }
+
+    fun pedidosDe(mesa: String?) = mesa?.let { pedidosDeCadaMesa[it] }.orEmpty()
     var conectado by mutableStateOf<Boolean?>(null)
         private set
     var errorConexion by mutableStateOf<String?>(null)
@@ -74,6 +93,96 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
 
     private val api get() = ajustes.api()
 
+    // ---------- «Nuevo pedido»: las cuatro pestañas de PedIA ----------
+
+    var destino by mutableStateOf(Destino.NORMAL)
+        private set
+    /** Costes extra apuntados (van con el envío). */
+    val extras = mutableStateListOf<CosteExtra>()
+    var alergias by mutableStateOf<List<String>>(emptyList())
+    var avisador by mutableStateOf<Int?>(null)
+    /** «Sin avisador» también es una respuesta: no se vuelve a preguntar. */
+    private var avisadorDecidido = false
+    var datosCliente by mutableStateOf(DatosCliente())
+    var cumple by mutableStateOf<Cumple?>(null)
+        private set
+    var ventana by mutableStateOf<Ventana?>(null)
+
+    /** Dónde se está en la carta (se conserva al pasar de «Carta» a «Comanda»). */
+    var familia by mutableStateOf<Long?>(null)
+    var subfamilia by mutableStateOf<Long?>(null)
+    var carpeta by mutableStateOf<String?>(null)
+
+    /** La clave del último envío: mientras el pedido sea el mismo, repetirlo tras un corte no lo duplica. */
+    private var envio: Pair<String, String>? = null
+    private var siguienteExtra = 0L
+
+    /** El pedido de la mesa al que se le añadirían cosas (solo en «Pedido normal»; los demás son pedidos nuevos). */
+    fun pedidoAbierto() = if (destino == Destino.NORMAL) pedidoDe(mesaAbierta) else null
+
+    val hayAlgo get() = nuevas.isNotEmpty() || extras.isNotEmpty() || cumple != null
+
+    /** Lo que PedIA cobrará solo (bolsa, servicio a domicilio) según el destino. */
+    fun cargosDelPedido(): List<Cargo> {
+        if (!destino.paraLlevar || !hayAlgo) return emptyList()
+        return carta?.cargos.orEmpty().filter { destino.tipo in it.tipos && it.importe > 0 }
+    }
+
+    /** Lo pedido sin los cargos (es lo que PedIA compara con el pedido mínimo a domicilio). */
+    fun subtotal() = nuevas.sumOf { it.subtotal } + extras.sumOf { it.importe } + (cumple?.calculo?.total ?: 0L)
+
+    fun totalNuevo() = subtotal() + cargosDelPedido().sumOf { it.importe }
+
+    fun elegirDestino(nuevo: Destino) {
+        if (nuevo == destino) {
+            if (nuevo == Destino.CUMPLEANOS && cumple == null) ventana = Ventana.CUMPLE
+            return
+        }
+        destino = nuevo
+        // Como en PedIA: al cambiar de pestaña el cumpleaños se quita; el resto se conserva.
+        cumple = null
+        if (!nuevo.paraLlevar) datosCliente = DatosCliente()
+        if (nuevo == Destino.CUMPLEANOS) ventana = Ventana.CUMPLE
+    }
+
+    fun ponerCumple(nuevo: Cumple?) {
+        cumple = nuevo
+        ventana = null
+    }
+
+    fun elegirAvisador(numero: Int?) {
+        avisador = numero
+        avisadorDecidido = true
+    }
+
+    fun anadirExtra(concepto: String, importe: Long) {
+        extras.add(CosteExtra(++siguienteExtra, concepto.trim().take(80), importe))
+    }
+
+    /** «Cancelar»: se vacía lo que se estaba apuntando. */
+    fun vaciarPedido() {
+        nuevas.clear()
+        extras.clear()
+        alergias = emptyList()
+        avisador = null
+        avisadorDecidido = false
+        datosCliente = DatosCliente()
+        cumple = null
+        destino = Destino.NORMAL
+        ventana = null
+        envio = null
+    }
+
+    private val porAntiguedad = compareBy<Pedido>({ it.creadoEn }, { it.id })
+
+    private fun limpiarMesa() {
+        vaciarPedido()
+        pedidoElegido = null
+        familia = null
+        subfamilia = null
+        carpeta = null
+    }
+
     fun cargarCarta() = Cartas.cargarLocal(ajustes)
 
     /** Pide a PedIA los camareros. Sin ninguno (o sin la función), se sigue con el nombre fijo de Ajustes. */
@@ -106,7 +215,7 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
 
     fun cambiarDeCamarero() {
         mesaAbierta = null
-        nuevas.clear()
+        limpiarMesa()
         eligiendoCamarero = true
         soloMias = false
     }
@@ -131,10 +240,10 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     suspend fun refrescarMesas() {
         try {
             val lista = api.pedidosDeMesaActivos()
-            pedidosPorMesa = lista
+            pedidosDeCadaMesa = lista
                 .mapNotNull { p -> codigoMesa(p.mesaNumero)?.let { it to p } }
                 .groupBy({ it.first }, { it.second })
-                .mapValues { (_, pedidos) -> pedidos.maxBy { it.creadoEn } }
+                .mapValues { (_, pedidos) -> pedidos.sortedWith(porAntiguedad) }
             conectado = true
             errorConexion = null
             if (carta == null) cargarCarta()
@@ -147,14 +256,14 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
     fun pedidoDe(mesa: String?) = mesa?.let { pedidosPorMesa[it] }
 
     fun abrirMesa(mesa: String) {
-        nuevas.clear()
+        limpiarMesa()
         mesaAbierta = mesa
         // Al ir a pedir se vuelve a leer la carta: una baja o un alta en PedIA se ve enseguida.
         cargarCarta()
     }
 
     fun cerrarMesa() {
-        nuevas.clear()
+        limpiarMesa()
         mesaAbierta = null
     }
 
@@ -185,30 +294,92 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
 
     private fun actualizarPedido(pedido: Pedido) {
         val mesa = codigoMesa(pedido.mesaNumero)
-        val sinEste = pedidosPorMesa.filterValues { it.id != pedido.id }
-        pedidosPorMesa = if (mesa != null && pedido.estado in listOf("pendiente", "aceptado", "en_preparacion", "listo"))
-            sinEste + (mesa to pedido) else sinEste
+        val sinEste = pedidosDeCadaMesa.mapValues { (_, pedidos) -> pedidos.filter { it.id != pedido.id } }.filterValues { it.isNotEmpty() }
+        pedidosDeCadaMesa = if (mesa != null && pedido.estado in listOf("pendiente", "aceptado", "en_preparacion", "listo"))
+            sinEste + (mesa to (sinEste[mesa].orEmpty() + pedido).sortedWith(porAntiguedad)) else sinEste
     }
 
-    // Manda a PedIA lo apuntado: si la mesa ya tiene pedido abierto se le añaden los
-    // productos; si no, se crea el pedido de la mesa. Antes de crear uno nuevo se vuelve a
-    // mirar si otro camarero acaba de abrir esa mesa, para no duplicar pedidos.
-    fun enviarComanda() {
+    /**
+     * «Aceptar pedido»: primero lo que PedIA pregunta antes de crear un pedido (cumpleaños, cliente, avisador);
+     * cuando no falta nada, se manda. Las ventanas vuelven a llamar a [seguir] al contestarse.
+     */
+    fun aceptarPedido() {
         val mesa = mesaAbierta ?: return
-        if (nuevas.isEmpty() || enviando) return
+        if (enviando || !hayAlgo) return
+        val c = carta
+        when {
+            destino == Destino.CUMPLEANOS && cumple == null -> ventana = Ventana.CUMPLE
+            destino == Destino.CUMPLEANOS && c?.aceptaCumple != true ->
+                aviso = "✗ Este PedIA todavía no acepta cumpleaños desde la app: actualiza PedIA o tómalo en el TPV"
+            destino == Destino.CUMPLEANOS && pedidoDe(mesa) != null -> ventana = Ventana.MESA_OCUPADA
+            destino.paraLlevar -> ventana = Ventana.CLIENTE
+            faltaAvisador() -> ventana = Ventana.AVISADOR
+            else -> enviar()
+        }
+    }
+
+    /** PedIA pregunta el avisador en un pedido nuevo del local si se usan y aún no se ha dicho. */
+    private fun faltaAvisador(): Boolean {
+        val c = carta ?: return false
+        return destino == Destino.NORMAL && pedidoAbierto() == null && c.mostrarAvisador && c.avisadores > 0 &&
+            !avisadorDecidido && avisador == null
+    }
+
+    /** Contestada una ventana: se sigue con el envío. */
+    fun seguir(desde: Ventana) {
+        ventana = null
+        val minimo = carta?.pedidoMinimo ?: 0L
+        if (desde == Ventana.CLIENTE && destino == Destino.DOMICILIO && minimo > 0 && subtotal() < minimo) {
+            ventana = Ventana.MINIMO
+            return
+        }
+        enviar()
+    }
+
+    // Manda a PedIA lo apuntado: si es un «Pedido normal» de una mesa que ya tiene pedido se le añaden las
+    // cosas; si no, se crea el pedido. Antes de crear uno de mesa se vuelve a mirar si otro camarero acaba de
+    // abrir esa mesa, para no duplicar pedidos.
+    private fun enviar() {
+        val mesa = mesaAbierta ?: return
+        if (!hayAlgo || enviando) return
         enviando = true
+        val donde = destino
         // La línea que se está mandando cuando la mesa ya tiene pedido: si PedIA la rechaza por no disponible, es esa.
         var mandando: LineaCarrito? = null
         viewModelScope.launch {
             try {
                 refrescarMesas()
-                val existente = pedidosPorMesa[mesa]
+                val existente = if (donde == Destino.NORMAL) pedidosPorMesa[mesa] else null
                 if (existente == null) {
                     // Con camarero de PedIA, PedIA ya escribe su nombre en el ticket; si no, va como nota.
                     val notas = if (camarero != null) null
                     else ajustes.nombreCamarero.takeIf { it.isNotBlank() }?.let { "Camarero: $it" }
-                    actualizarPedido(api.crearPedido("mesa", mesa, notas, nuevas.toList(), origen = "camarero", camareroId = camarero?.id))
-                    nuevas.clear()
+                    val datos = DatosNuevoPedido(
+                        extras = extras.toList(),
+                        alergias = alergias,
+                        avisador = when {
+                            donde == Destino.NORMAL -> avisador
+                            donde == Destino.RECOGIDA && datosCliente.enBarra -> datosCliente.avisador
+                            else -> null
+                        },
+                        cliente = datosCliente.takeIf { donde.paraLlevar },
+                        cumple = cumple.takeIf { donde == Destino.CUMPLEANOS },
+                    )
+                    val mesaDelPedido = mesa.takeUnless { donde.paraLlevar }
+                    val huella = listOf(donde, mesaDelPedido, nuevas.map { it.clave to it.cantidad }, datos).toString()
+                    val clave = envio?.takeIf { it.first == huella }?.second ?: UUID.randomUUID().toString()
+                    envio = huella to clave
+                    val creado = api.crearPedido(
+                        donde.tipo, mesaDelPedido, notas, nuevas.toList(),
+                        origen = "camarero", camareroId = camarero?.id, nuevo = datos, claveEnvio = clave,
+                    )
+                    if (!donde.paraLlevar) actualizarPedido(creado)
+                    aviso = when (donde) {
+                        Destino.DOMICILIO -> "✓ Pedido a domicilio nº ${creado.numeroDia ?: creado.id} enviado"
+                        Destino.RECOGIDA -> "✓ Pedido para recoger nº ${creado.numeroDia ?: creado.id} enviado"
+                        Destino.CUMPLEANOS -> "✓ Cumpleaños de la mesa $mesa enviado"
+                        Destino.NORMAL -> "✓ Comanda de la mesa $mesa enviada a cocina"
+                    }
                 } else {
                     // Una a una, quitando de la lista lo que ya ha llegado: si algo falla a
                     // medias, lo que queda en pantalla es justo lo que falta por enviar.
@@ -218,8 +389,13 @@ class CamareroVM(private val ajustes: Ajustes) : ViewModel() {
                         nuevas.removeAt(0)
                     }
                     mandando = null
+                    while (extras.isNotEmpty()) {
+                        actualizarPedido(api.anadirCosteExtra(existente.id, extras.first().concepto, extras.first().importe))
+                        extras.removeAt(0)
+                    }
+                    aviso = "✓ Comanda de la mesa $mesa enviada a cocina"
                 }
-                aviso = "✓ Comanda de la mesa $mesa enviada a cocina"
+                limpiarMesa()
                 mesaAbierta = null
             } catch (e: Exception) {
                 if (e is ErrorPedia && e.productoNoDisponible) {

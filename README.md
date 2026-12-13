@@ -35,10 +35,17 @@ Kotlin + Jetpack Compose. Android 8.0 o superior.
   comanda»** o **«Pasar a otro camarero»** en el menú de la mesa.
 - Cuadrícula de mesas (el número de mesas sale de *Ajustes > Datos del local* de PedIA) que se
   refresca sola cada 4 s: libre, ocupada (importe, productos, minutos) o lista (verde).
-- Al tocar una mesa: carta rápida con buscador. **Un toque añade 1**, pulsación larga abre
-  opciones, nota y cantidad. Botón grande **ENVIAR A COCINA**.
-- Si la mesa está libre crea su pedido en PedIA (con el camarero elegido); si ya
-  tiene uno abierto, le añade los productos.
+- Al tocar una mesa: la carta como en «Nuevo pedido» de PedIA: **familias → subfamilias → productos**,
+  con sus colores, carpetas de variantes y buscador. **Un toque añade 1**, pulsación larga abre
+  opciones, nota y cantidad. El artículo de precio libre pide qué es y cuánto cuesta.
+- Las cuatro pestañas de PedIA: **Normal**, **Domicilio** (cliente, dirección, pedido mínimo),
+  **Recoger** (cliente, hora, «Llevar en barra» con avisador) y **Cumpleaños** (niños, adultos, tarta y
+  artículos; la cuenta la hace PedIA). Avisador, alergias, costes extra, cargos automáticos y total.
+- En «Normal», si la mesa está libre crea su pedido en PedIA (con el camarero elegido); si ya
+  tiene uno abierto, le añade los productos. Las otras tres crean siempre un pedido nuevo.
+- Si una mesa tiene varios pedidos, dentro de ella se cambia de uno a otro.
+- Cumpleaños y «Llevar en barra» necesitan una PedIA que anuncie `app_camarero: 1` en `/api/health`
+  (si no, la app avisa y no los envía, porque PedIA los descartaría).
 - Opciones de la mesa: imprimir cuenta (en la impresora de PedIA), cobrar en efectivo, cambiar de
   mesa, liberar mesa, quitar productos ya enviados.
 
@@ -143,8 +150,9 @@ app/src/main/java/com/pedia/movil/
 
 ## Rutas de PedIA que usa
 
-`GET /api/health`, `/api/categorias`, `/api/productos`, `/api/config`,
-`/api/pedidos?estados=…`; `POST /api/pedidos`, `/api/pedidos/:id/items`,
+`GET /api/health`, `/api/categorias`, `/api/productos`, `/api/config`, `/api/cargos`, `/api/clientes`,
+`/api/cumpleanos`, `/api/cumpleanos/calcular`, `/api/pedidos/avisadores`,
+`/api/pedidos?estados=…`; `POST /api/pedidos`, `/api/pedidos/:id/items`, `/api/pedidos/:id/extras`,
 `/api/pedidos/:id/marcar-pagado`, `/liberar-mesa`, `/reimprimir`;
 `PATCH /api/pedidos/:id/mesa`, `/api/pedidos/:id/items/:itemId`;
-`DELETE /api/pedidos/:id/items/:itemId`. No hace falta ningún cambio en PedIA.
+`DELETE /api/pedidos/:id/items/:itemId`.

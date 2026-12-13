@@ -1,2 +1,4 @@
-Kiosko: las ofertas activas de PedIA salen como la primera familia, «Ofertas», con su foto, su texto, lo que falta para conseguir el regalo y un botón para ir a sus productos. Con ofertas activas, el kiosko empieza en ella.
-Kiosko: salvapantallas. Con la pantalla de inicio sin tocar un rato, pasan a pantalla completa las imágenes y ofertas que manda PedIA, con fundido, deslizar o zoom lento. Al tocar, vuelve al inicio; nunca sale con un pedido a medias. Se activa en Ajustes > Modo kiosko, donde se ve todo lo que manda PedIA.
+Camarero: al abrir una mesa la carta sale como en PedIA: familias con su color, dentro sus subfamilias y productos, y carpetas de variantes.
+Camarero: las cuatro pestañas de PedIA: Normal, Domicilio, Recoger y Cumpleaños, con cliente, hora de recogida, avisador, alergias, costes extra, cargos, pedido mínimo y la cuenta del cumpleaños calculada por PedIA.
+Camarero: una mesa con varios pedidos (por ejemplo, el normal y el cumpleaños) deja cambiar de uno a otro.
+Cumpleaños y «Llevar en barra» se activan cuando PedIA esté actualizada; hasta entonces la app lo avisa y no los envía.

@@ -1,10 +1,8 @@
 package com.pedia.movil.ui.camarero
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,11 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,13 +70,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +82,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pedia.movil.datos.Ajustes
+import com.pedia.movil.datos.Destino
+import com.pedia.movil.datos.eurosACentimos
 import com.pedia.movil.datos.ItemPedido
 import com.pedia.movil.datos.LineaCarrito
 import com.pedia.movil.datos.Pedido
@@ -106,7 +102,6 @@ import com.pedia.movil.ui.AvisoError
 import com.pedia.movil.ui.AzulPedia
 import com.pedia.movil.ui.AzulSuave
 import com.pedia.movil.ui.DialogoConfirmar
-import com.pedia.movil.ui.DialogoProducto
 import com.pedia.movil.ui.Etiqueta
 import com.pedia.movil.ui.FondoOscuro
 import com.pedia.movil.ui.Naranja
@@ -265,7 +260,7 @@ private fun PantallaMesas(
                 val visibles = pestanas[pestana].second.filter { m -> !vm.soloMias || vm.pedidoDe(m)?.let(vm::esMia) != false }
                 items(visibles, key = { it }) { mesa ->
                     val pedido = vm.pedidoDe(mesa)
-                    TarjetaMesa(mesa, pedido, mia = pedido != null && vm.esMia(pedido)) { vm.abrirMesa(mesa) }
+                    TarjetaMesa(mesa, pedido, mia = pedido != null && vm.esMia(pedido), pedidos = vm.pedidosDe(mesa)) { vm.abrirMesa(mesa) }
                 }
             }
         }
@@ -310,7 +305,7 @@ private fun Leyenda(ocupadas: Int, total: Int) {
 }
 
 @Composable
-private fun TarjetaMesa(mesa: String, pedido: Pedido?, mia: Boolean, alPulsar: () -> Unit) {
+private fun TarjetaMesa(mesa: String, pedido: Pedido?, mia: Boolean, pedidos: List<Pedido>, alPulsar: () -> Unit) {
     val listo = pedido?.estado == "listo"
     val (fondo, texto) = when {
         pedido == null -> Color.White to FondoOscuro
@@ -335,11 +330,11 @@ private fun TarjetaMesa(mesa: String, pedido: Pedido?, mia: Boolean, alPulsar: (
             if (pedido == null) {
                 Text("Libre", fontSize = 14.sp, color = texto.copy(alpha = 0.5f))
             } else {
-                Text(euros(pedido.total), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(euros(pedidos.sumOf { it.total }), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 val minutos = minutosDesde(pedido.creadoEn)
                 Text(
                     listOfNotNull(
-                        "${pedido.unidades} prod.",
+                        if (pedidos.size > 1) "${pedidos.size} pedidos" else "${pedido.unidades} prod.",
                         minutos?.let(::textoTiempo),
                         if (pedido.pagado) "Pagada" else null,
                     ).joinToString(" · "),
@@ -367,7 +362,7 @@ private fun PantallaComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String, avis
     var pasarA by remember { mutableStateOf(false) }
 
     fun volver() {
-        if (vm.nuevas.isNotEmpty()) salirSinEnviar = true else vm.cerrarMesa()
+        if (vm.hayAlgo) salirSinEnviar = true else vm.cerrarMesa()
     }
     BackHandler(onBack = ::volver)
 
@@ -386,7 +381,8 @@ private fun PantallaComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String, avis
                     Column {
                         Text("Mesa $mesa", fontWeight = FontWeight.Bold)
                         Text(
-                            pedido?.let {
+                            if (vm.destino.paraLlevar) "Pedido nuevo para llevar: no ocupa la mesa"
+                            else pedido?.let {
                                 "Pedido nº ${it.numeroDia ?: it.id} · ${textoEstado(it.estado)}" + (if (it.pagado) " · Pagada" else "") +
                                     (it.camareroNombre?.let { c -> " · $c" } ?: "")
                             }
@@ -418,13 +414,29 @@ private fun PantallaComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String, avis
         },
     ) { relleno ->
         Column(Modifier.padding(relleno).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (pedido != null) {
+            BarraDestinos(vm)
+            val pedidos = vm.pedidosDe(mesa)
+            if (pedidos.size > 1 && vm.destino == Destino.NORMAL) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pedidos.forEach { p ->
+                        FilterChip(
+                            selected = p.id == pedido?.id,
+                            onClick = { vm.pedidoElegido = p.id },
+                            label = { Text((if (p.evento == "cumpleanos") "🎂 " else "") + "Pedido nº ${p.numeroDia ?: p.id} · ${euros(p.total)}", fontSize = 15.sp) },
+                        )
+                    }
+                }
+            }
+            if (pedido != null && vm.destino == Destino.NORMAL) {
                 BarraMesa(
                     pedido,
                     habilitada = !vm.ocupado,
                     alCerrarComanda = {
                         // Lo que aún no se ha enviado no saldría en el ticket final.
-                        if (vm.nuevas.isEmpty()) confirmar = "cerrar"
+                        if (!vm.hayAlgo) confirmar = "cerrar"
                         else vm.aviso = "Primero envía a cocina lo apuntado o quítalo de la comanda"
                     },
                     alLiberar = { confirmar = "liberar" },
@@ -434,17 +446,19 @@ private fun PantallaComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String, avis
             TabRow(selectedTabIndex = pestana) {
                 Tab(pestana == 0, { pestana = 0 }, text = { Text("Carta", fontSize = 16.sp) })
                 Tab(pestana == 1, { pestana = 1 }, text = {
-                    val n = vm.nuevas.sumOf { it.cantidad }
+                    val n = vm.nuevas.sumOf { it.cantidad } + vm.extras.size + (if (vm.cumple != null) 1 else 0)
                     Text(if (n > 0) "Comanda ($n)" else "Comanda", fontSize = 16.sp)
                 })
             }
             Box(Modifier.weight(1f)) {
-                if (pestana == 0) CartaRapida(vm, ajustes, Modifier.fillMaxSize())
-                else PanelComanda(vm, ajustes, pedido)
+                if (pestana == 0) CartaFamilias(vm, ajustes, Modifier.fillMaxSize())
+                else PanelComanda(vm, ajustes, mesa)
             }
             BarraEnviar(vm)
         }
     }
+
+    VentanasPedido(vm, ajustes, mesa)
 
     if (salirSinEnviar) {
         DialogoConfirmar(
@@ -473,7 +487,7 @@ private fun PantallaComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String, avis
         )
         "liberar" -> DialogoConfirmar(
             titulo = "Liberar mesa $mesa",
-            texto = "La mesa quedará libre. " +
+            texto = (if (vm.pedidosDe(mesa).size > 1) "Se quita de la mesa este pedido; el otro sigue en ella. " else "La mesa quedará libre. ") +
                 (if (pedido.pagado) "" else "Aún no está cobrada (${euros(pedido.total)}). ") +
                 "El pedido no se borra: sigue en PedIA.",
             textoSi = "Liberar",
@@ -524,145 +538,30 @@ private fun BarraMesa(pedido: Pedido, habilitada: Boolean, alCerrarComanda: () -
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CartaRapida(vm: CamareroVM, ajustes: Ajustes, modifier: Modifier) {
-    val carta = vm.carta
-    if (carta == null) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            vm.errorCarta?.let { Box(Modifier.padding(16.dp)) { AvisoError(it, vm::cargarCarta) } } ?: CircularProgressIndicator()
-        }
-        return
-    }
-    var categoria by remember { mutableStateOf(carta.categorias.firstOrNull()?.id) }
-    var busqueda by remember { mutableStateOf("") }
-    // Con algo que elegir, quitar o añadir se abre el carrusel paso a paso; el resto, un cuadro con la nota.
-    var carrusel by remember { mutableStateOf<Producto?>(null) }
-    var detalle by remember { mutableStateOf<Producto?>(null) }
-    val vibrar = LocalHapticFeedback.current
-    val api = remember(ajustes.urlBase) { ajustes.api() }
-
-    val productos = if (busqueda.isBlank()) carta.productosDe(categoria)
-    else carta.productos.filter { it.nombre.contains(busqueda.trim(), ignoreCase = true) }
-
-    Column(modifier) {
-        OutlinedTextField(
-            value = busqueda,
-            onValueChange = { busqueda = it },
-            placeholder = { Text("Buscar producto…") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = { if (busqueda.isNotEmpty()) IconButton(onClick = { busqueda = "" }) { Icon(Icons.Filled.Clear, "Borrar") } },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
-        )
-        if (busqueda.isBlank()) {
-            LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(carta.categorias, key = { it.id }) { cat ->
-                    FilterChip(
-                        selected = cat.id == categoria,
-                        onClick = { categoria = cat.id },
-                        label = { Text(cat.nombre, fontSize = 16.sp, modifier = Modifier.padding(vertical = 10.dp)) },
-                    )
-                }
-            }
-        } else Spacer(Modifier.height(12.dp))
-        Text(
-            "Toca para añadir · Mantén pulsado para opciones y notas",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(128.dp),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            items(productos, key = { it.id }) { producto ->
-                val cuenta = vm.nuevas.filter { it.producto.id == producto.id }.sumOf { it.cantidad }
-                val disponible = producto.estaDisponible
-                Surface(
-                    color = when {
-                        !disponible -> Color(0xFFF1F5F9)
-                        cuenta > 0 -> AzulSuave
-                        else -> Color.White
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    shadowElevation = if (disponible) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .heightIn(min = 92.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .combinedClickable(
-                            enabled = disponible,
-                            onClick = {
-                                vibrar.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                // Un menú hay que elegirlo (bebida, patatas...): abre su ficha.
-                                if (producto.tieneAsistente) carrusel = producto else vm.anadir(producto)
-                            },
-                            onLongClick = {
-                                vibrar.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (producto.tieneAsistente) carrusel = producto else detalle = producto
-                            },
-                        ),
-                ) {
-                    Box {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(
-                                producto.nombre,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (disponible) FondoOscuro else Color.Gray,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(if (disponible) euros(producto.precio) else producto.textoNoDisponible, color = if (disponible) AzulPedia else Color.Gray, fontWeight = FontWeight.Bold)
-                        }
-                        if (cuenta > 0) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(AzulPedia),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(cuenta.toString(), color = Color.White, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    carrusel?.let { producto ->
-        VentanaCompleta(alCerrar = { carrusel = null }) {
-            AsistenteProducto(
-                producto = producto,
-                carta = carta,
-                api = api,
-                modo = ModoAsistente.CAMARERO,
-                alTerminar = { principal, _ -> vm.anadir(principal); carrusel = null },
-                alCerrar = { carrusel = null },
-            )
-        }
-    }
-    detalle?.let { producto ->
-        DialogoProducto(
-            producto = producto,
-            urlFoto = api.urlFoto(producto.fotoPath),
-            textoBoton = "Añadir",
-            permitirNota = true,
-            alAnadir = { cantidad, notas -> vm.anadir(producto, cantidad, notas); detalle = null },
-            alCerrar = { detalle = null },
-            carta = carta,
-        )
-    }
-}
-
-@Composable
-private fun PanelComanda(vm: CamareroVM, ajustes: Ajustes, pedido: Pedido?) {
+private fun PanelComanda(vm: CamareroVM, ajustes: Ajustes, mesa: String) {
+    // El pedido de la mesa al que se añade (solo en «Pedido normal»); en las demás pestañas es un pedido nuevo.
+    val pedido = vm.pedidoAbierto()
+    var vaciar by remember { mutableStateOf(false) }
     var itemElegido by remember { mutableStateOf<ItemPedido?>(null) }
     var lineaEditada by remember { mutableStateOf<LineaCarrito?>(null) }
     var itemEditado by remember { mutableStateOf<ItemPedido?>(null) }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text(
+                    when (vm.destino) {
+                        Destino.NORMAL -> "Pedido en curso"
+                        Destino.DOMICILIO -> "Pedido a domicilio"
+                        Destino.RECOGIDA -> "Pedido para recoger"
+                        Destino.CUMPLEANOS -> "Pedido de cumpleaños"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+            // Lo que solo se puede poner al crear el pedido.
+            if (pedido == null) item { DatosDelPedido(vm, ajustes, mesa) }
             item {
                 Text("Para enviar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Naranja)
             }
@@ -671,6 +570,20 @@ private fun PanelComanda(vm: CamareroVM, ajustes: Ajustes, pedido: Pedido?) {
             }
             items(vm.nuevas, key = { "n" + it.clave }) { linea ->
                 FilaNueva(linea, alEditar = { lineaEditada = linea }, alCambiar = { vm.cambiarCantidad(linea.clave, it) })
+            }
+            items(vm.cargosDelPedido(), key = { "g" + it.id }) { FilaImporte(it.concepto, it.importe) }
+            items(vm.extras, key = { "x" + it.clave }) { extra ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { FilaImporte("Extra: ${extra.concepto}", extra.importe) }
+                    IconButton(onClick = { vm.extras.remove(extra) }) { Icon(Icons.Filled.Clear, "Quitar extra") }
+                }
+            }
+            item { NuevoCosteExtra(vm) }
+            if (vm.hayAlgo) item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilaImporte(if (pedido == null) "Total" else "Total por enviar", vm.totalNuevo(), destacada = true)
+                    TextButton(onClick = { vaciar = true }) { Text("Cancelar pedido", color = Rojo) }
+                }
             }
             if (pedido != null && pedido.items.isNotEmpty()) {
                 item {
@@ -699,6 +612,15 @@ private fun PanelComanda(vm: CamareroVM, ajustes: Ajustes, pedido: Pedido?) {
             }
         }
     }
+
+    if (vaciar) DialogoConfirmar(
+        titulo = "¿Cancelar el pedido?",
+        texto = "Se borra todo lo que hay por enviar. Lo que ya está en cocina no se toca.",
+        textoSi = "Cancelar pedido",
+        peligroso = true,
+        alConfirmar = { vaciar = false; vm.vaciarPedido() },
+        alCancelar = { vaciar = false },
+    )
 
     lineaEditada?.let { linea ->
         val carta = vm.carta
@@ -763,6 +685,97 @@ private fun PanelComanda(vm: CamareroVM, ajustes: Ajustes, pedido: Pedido?) {
                 }
             },
         )
+    }
+}
+
+/** Mesa, avisador, alergias, cliente y cumpleaños: lo que PedIA pregunta según la pestaña. */
+@Composable
+private fun DatosDelPedido(vm: CamareroVM, ajustes: Ajustes, mesa: String) {
+    val carta = vm.carta ?: return
+    var avisador by remember { mutableStateOf(false) }
+    var alergias by remember { mutableStateOf(false) }
+    var cliente by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!vm.destino.paraLlevar) Text("Mesa $mesa", fontWeight = FontWeight.Bold)
+        if (vm.destino == Destino.NORMAL && carta.mostrarAvisador && carta.avisadores > 0) {
+            OutlinedButton(onClick = { avisador = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(vm.avisador?.let { "Avisador nº $it" } ?: "Avisador: sin elegir", fontSize = 16.sp)
+            }
+        }
+        OutlinedButton(onClick = { alergias = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(
+                if (vm.alergias.isEmpty()) "Alergias del cliente (opcional)" else "⚠ Alergias: ${textoAlergias(vm.alergias)}",
+                fontSize = 16.sp,
+                color = if (vm.alergias.isEmpty()) Color.Unspecified else Rojo,
+            )
+        }
+        if (vm.destino.paraLlevar) {
+            val d = vm.datosCliente
+            Surface(onClick = { cliente = true }, color = AzulSuave, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(if (d.hayDatos) listOf(d.nombre, d.telefono).filter { it.isNotBlank() }.joinToString(" · ") else "Poner datos del cliente", fontWeight = FontWeight.Bold)
+                    if (d.direccion.isNotBlank()) Text(d.direccion)
+                    if (d.horaRecogida.isNotBlank()) Text("Recoge a las ${d.horaRecogida}")
+                    if (d.enBarra) Text("Llevar en barra" + (d.avisador?.let { " · avisador nº $it" } ?: ""))
+                }
+            }
+        }
+        if (vm.destino == Destino.CUMPLEANOS) {
+            val cumple = vm.cumple
+            Surface(color = AzulSuave, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (cumple == null) {
+                        Button(onClick = { vm.ventana = Ventana.CUMPLE }) { Text("Poner el cumpleaños") }
+                    } else {
+                        Text(cumple.texto, fontWeight = FontWeight.Bold)
+                        lineasDeCumple(cumple.calculo, null).forEach { FilaImporte(it.concepto, it.importe) }
+                        Row {
+                            TextButton(onClick = { vm.ventana = Ventana.CUMPLE }) { Text("Editar") }
+                            TextButton(onClick = { vm.ponerCumple(null) }) { Text("Quitar", color = Rojo) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (avisador) DialogoAvisador(carta.avisadores, alElegir = { vm.elegirAvisador(it); avisador = false }, alCancelar = { avisador = false })
+    if (alergias) DialogoAlergias(vm.alergias, { vm.alergias = it }, { alergias = false })
+    if (cliente) VentanaCliente(
+        vm, ajustes,
+        textoAceptar = "Guardar",
+        alAceptar = { vm.datosCliente = it; cliente = false },
+        alCancelar = { cliente = false },
+    )
+}
+
+/** «Coste extra»: un concepto y su importe, como en PedIA. */
+@Composable
+private fun NuevoCosteExtra(vm: CamareroVM) {
+    var concepto by remember { mutableStateOf("") }
+    var importe by remember { mutableStateOf("") }
+    val centimos = eurosACentimos(importe)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = concepto,
+            onValueChange = { concepto = it.take(80) },
+            label = { Text("Coste extra", maxLines = 1) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = importe,
+            onValueChange = { importe = it.take(8) },
+            label = { Text("€") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.width(86.dp),
+        )
+        OutlinedButton(
+            onClick = { vm.anadirExtra(concepto, centimos!!); concepto = ""; importe = "" },
+            enabled = concepto.isNotBlank() && centimos != null && centimos > 0,
+            contentPadding = PaddingValues(horizontal = 14.dp),
+        ) { Text("Extra") }
     }
 }
 
@@ -878,19 +891,26 @@ private fun BarraEnviar(vm: CamareroVM) {
     Surface(shadowElevation = 8.dp) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (unidades == 0) "Nada por enviar" else "$unidades por enviar", fontWeight = FontWeight.Medium)
-                if (unidades > 0) Text(euros(vm.nuevas.sumOf { it.subtotal }), color = Color.Gray)
+                Text(
+                    when {
+                        unidades > 0 -> "$unidades por enviar"
+                        vm.hayAlgo -> "Por enviar"
+                        else -> "Nada por enviar"
+                    },
+                    fontWeight = FontWeight.Medium,
+                )
+                if (vm.hayAlgo) Text(euros(vm.totalNuevo()), color = Color.Gray)
             }
             Button(
-                onClick = vm::enviarComanda,
-                enabled = unidades > 0 && !vm.enviando,
+                onClick = vm::aceptarPedido,
+                enabled = vm.hayAlgo && !vm.enviando,
                 colors = ButtonDefaults.buttonColors(containerColor = Verde),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.heightIn(min = 60.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp),
             ) {
                 if (vm.enviando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
-                else Text("ENVIAR A COCINA", fontWeight = FontWeight.Black, fontSize = 18.sp)
+                else Text(if (vm.destino == Destino.NORMAL) "ENVIAR A COCINA" else "ACEPTAR PEDIDO", fontWeight = FontWeight.Black, fontSize = 18.sp)
             }
         }
     }
